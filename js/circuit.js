@@ -53,7 +53,7 @@
         pinList.push({ part, pin, k });
         if (part.type === 'ground') uf.union(k, 'GND');
         if (part.type === 'rail') uf.union(k, 'RAIL:' + part.props.rail);
-        if (part.type === 'tag') uf.union(k, 'TAG:' + String(part.props.tag).trim());
+        if (part.type === 'tag') { const t = String(part.props.tag).trim(); if (/^(gnd|0)$/i.test(t)) uf.union(k, 'GND'); else uf.union(k, 'TAG:' + t); }
       }
     }
     // T-junctions: any point touching the middle of a wire joins it
@@ -166,7 +166,7 @@
     // unconnected pins and lonely tags
     for (const n of conn.nets) {
       const real = n.pins.filter((p) => !['ground', 'rail', 'tag'].includes(p.part.type));
-      if (real.length === 1 && !n.ground && !n.rails.size && n.pins.length === 1) {
+      if (real.length === 1 && !n.ground && !n.rails.size && n.pins.length === 1 && !real[0].pin.optional) {
         const { part, pin } = real[0];
         const d = W.PARTS[part.type];
         const what = d.pins.length === 1 ? `${part.type === 'input' ? 'The guitar input' : 'The output'} isn't connected to anything.` :
@@ -226,6 +226,7 @@
         case 'opamp': link(N('o'), '0'); break;
         case 'spdt': link(N('c'), N(part.props.pos === 'B' ? 'b' : 'a')); break;
         case 'input': link(N('o'), '0'); break;
+        default: { const d = W.PARTS[part.type]; if (d.dcLinks) d.dcLinks(part, N, link); break; }
         case 'output': link(N('i'), '0'); break;
       }
     }
@@ -363,6 +364,8 @@
           }
           break;
         }
+        default:
+          if (d.check) d.check(part, (pin) => pv(part, pin), add, info, V, ctx);
       }
     }
     // supply draw

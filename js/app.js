@@ -321,10 +321,10 @@
   const PALETTE = [
     ['Wire', [['wire', 'Wire', 'W']]],
     ['Connections', [['input', 'Guitar input'], ['output', 'Output (to amp)'], ['ground', 'Ground'], ['rail', 'Supply rail'], ['tag', 'Net tag']]],
-    ['Passive', [['resistor', 'Resistor'], ['capacitor', 'Capacitor'], ['pot', 'Pot'], ['inductor', 'Inductor']]],
+    ['Passive', [['resistor', 'Resistor'], ['capacitor', 'Capacitor'], ['pot', 'Pot'], ['inductor', 'Inductor'], ['crystal', 'Crystal']]],
     ['Semiconductors', [['diode', 'Diode'], ['npn', 'NPN transistor'], ['pnp', 'PNP transistor'], ['njf', 'JFET (N)'], ['nmos', 'MOSFET (N)']]],
-    ['ICs', [['opamp', 'Op-amp']]],
-    ['Switches', [['spdt', 'Switch (SPDT)']]],
+    ['ICs', [['opamp', 'Op-amp'], ['reg', 'Voltage regulator'], ['fv1', 'FV-1 DSP chip'], ['eeprom', 'EEPROM (24LC32A)']]],
+    ['Switches', [['spdt', 'Switch (SPDT)'], ['spst', 'Switch (on/off)']]],
   ];
   function renderPalette() {
     let s = '';

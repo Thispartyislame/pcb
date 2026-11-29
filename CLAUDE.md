@@ -18,16 +18,15 @@ Global namespace `W`. ngspice via `vendor/eecircuit-engine.umd.js` (patched, see
    Amps: direct, three original built-in amps (Web Audio), or a .nam WaveNet model (`js/nam.js`,
    checked against a numpy port of the reference PyTorch code to ~1e-7). 1 V peak = 0 dBFS at
    the amp input unless the model states input_level_dbu.
-4. DONE (except FV-1): 4 starter circuits (`js/examples.js`, `W.STARTERS`), 19 circuit blocks
+4. DONE: 4 starter circuits (`js/examples.js`, `W.STARTERS`), 20 circuit blocks
    (`js/blocks.js`; each lists its intended nets and `W.fragmentNets` checks the drawing),
    My Blocks (save selection; localStorage `wamplame.myblocks`; export/import), click-or-drag
    placement from the palette for parts and blocks.
-   FV-1 STILL TO DO:
-   **FV-1 block** (user request): FV-1 DSP chip part plus a drag-and-drop support block
-   (3.3 V regulator, crystal, EEPROM, input/output filtering, 3 pot inputs). The FV-1 itself is
-   digital: not SPICE-simulatable; treat as a black box (pass-through, later emulate simple
-   programs in JS). Get the pinout from the official datasheet before drawing it — do not guess. spinsemi.com's
-   HTTPS certificate had expired (Nov 2026), so the user was asked to upload the datasheet PDF.
+   FV-1: `js/chips.js` (FV-1, 24LC32A, 3-pin regulator, crystal, SPST). Pinout and support
+   values from the user-supplied datasheet SPN1001-DS-170829 (its pin table lists POT0 as "10";
+   it is pin 20 per the package drawing). Simulated as a black box: datasheet loads/bias, dry
+   pass-through, ROM program shown from S0-S2/T0. Block "FV-1 effects chip (complete)".
+   Net tags named GND (or 0) join ground. Chip pins can be `optional` (no open-pin warning).
 5. Exports: schematic PDF, parts list with supplier search links, netlist, KiCad, LTspice
    import/export, circuit file.
 6. Stripboard / breadboard layout with printable build sheet.

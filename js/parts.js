@@ -307,7 +307,12 @@ Iq vcc vee 1.4m
       box: [0, -8, 50, 8],
       props: [{ k: 'tag', label: 'Name', type: 'text', def: 'A' }],
       text: () => '',
-      draw: (p) => P('M0 0L8 -8H48V8H8Z', 'body') + `<text x="12" y="3.5" class="sym-t small">${W.esc(p.props.tag)}</text>`,
+      // keep the name readable when the tag is turned round or mirrored
+      draw: (p) => {
+        const r2 = (p.rot || 0) === 2, f = !!p.flip;
+        const t = r2 && !f ? ' transform="rotate(180 28 0)"' : f && !r2 ? ' transform="translate(56 0) scale(-1 1)"' : f && r2 ? ' transform="scale(1 -1)"' : '';
+        return P('M0 0L8 -8H48V8H8Z', 'body') + `<text x="28" y="0" dominant-baseline="central" text-anchor="middle" class="sym-t small"${t}>${W.esc(p.props.tag)}</text>`;
+      },
     },
   };
 

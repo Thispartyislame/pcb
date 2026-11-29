@@ -143,6 +143,8 @@ main { display: grid; grid-template-columns: 190px 1fr 300px; min-height: 0; }
 .sym-t { fill: var(--sym); stroke: none; font: 700 10px system-ui, sans-serif; }
 .sym-t.small { font-size: 8px; }
 .sym-t.mid { text-anchor: middle; }
+.sym-t.pin-name { font-size: 6px; font-weight: 600; }
+.sym-t.pin-num { font-size: 4.5px; font-weight: 400; fill: var(--muted); }
 .part .hit { fill: transparent; stroke: none; }
 .part:hover .hit { fill: rgba(127,127,127,.08); }
 .part.sel .sym { stroke: var(--sel); }
