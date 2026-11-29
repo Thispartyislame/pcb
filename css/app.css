@@ -234,3 +234,38 @@ main { display: grid; grid-template-columns: 190px 1fr 300px; min-height: 0; }
   #print .pin-num { fill: #444; }
   @page { margin: 12mm; }
 }
+
+/* board layouts (fixed colours so they look like real boards in both themes) */
+.board-wrap { overflow: auto; max-height: 55vh; background: #f4efe4; border-radius: 6px; padding: 8px; margin: 8px 0; }
+.board { display: block; }
+.b-pcb { fill: #e8dcc0; }
+.b-strip { fill: #d9a066; opacity: .55; }
+.b-hole { fill: #5b4a33; }
+.b-rowlab, .b-collab { font: 7px system-ui, sans-serif; fill: #5b4a33; }
+.b-netlab { font: 6px system-ui, sans-serif; fill: #2f5fa8; }
+.b-cut { stroke: #d22c2c; stroke-width: 1.6; }
+.b-link { stroke: #2f6fd1; stroke-width: 1.8; }
+.b-link-end { fill: #2f6fd1; }
+.b-lead { stroke: #888; stroke-width: 1.2; }
+.b-body { fill: #e3c78e; stroke: #6b5636; stroke-width: .6; }
+.b-body.cap { fill: #7fb0e8; }
+.b-body.dio { fill: #ef9f9f; }
+.b-body.semi { fill: #333; }
+.b-body.chip { fill: #2b2b2b; }
+.b-dot { fill: #ddd; }
+.b-plab { font: 600 6px system-ui, sans-serif; fill: #111; }
+.b-body.semi + .b-plab, .b-body.chip + .b-plab { fill: #111; }
+.b-pol { font: 700 7px system-ui, sans-serif; fill: #b00; }
+.b-pad { fill: #fff; stroke: #c26a00; stroke-width: 1.4; }
+.b-offlab { font: 600 5.5px system-ui, sans-serif; fill: #c26a00; }
+.b-bb { fill: #f7f7f5; stroke: #ccc; }
+.b-rail { stroke-width: 6; opacity: .18; }
+.b-rail.pos { stroke: #d22c2c; }
+.b-rail.neg { stroke: #2f6fd1; }
+.chip + text { fill: #eee; }
+@media print {
+  #print .pr-board svg { width: 100%; height: auto; }
+  #print .bom-table { width: 100%; border-collapse: collapse; font-size: 9pt; }
+  #print .bom-table th, #print .bom-table td { border-bottom: 0.5pt solid #999; padding: 2pt 4pt; text-align: left; }
+  #print h4 { margin: 10pt 0 4pt; }
+}

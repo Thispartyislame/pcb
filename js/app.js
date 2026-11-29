@@ -967,6 +967,34 @@
     e.target.value = '';
   });
 
+  function showLayout(kind) {
+    const real = A.doc.parts.filter((p) => !['tag', 'ground', 'rail'].includes(p.type));
+    if (!real.length) { alert('There is nothing to lay out yet.'); return; }
+    const errs = W.build(A.doc).issues.filter((i) => i.level === 'error');
+    if (errs.length) { alert('Fix the problems in the list first: ' + errs[0].text); return; }
+    const L = kind === 'stripboard' ? W.layoutStripboard(A.doc) : W.layoutBreadboard(A.doc);
+    const problems = W.verifyLayout(A.doc, L);
+    const svgB = kind === 'stripboard' ? W.drawStripboard(L) : W.drawBreadboard(L);
+    const check = problems.length
+      ? `<p class="bad">The automatic layout doesn't match the schematic (${W.esc(problems[0])}). Please don't build from it.</p>`
+      : `<p class="ok-t">✓ Checked: every connection on this board matches the schematic, with no shorts.</p>`;
+    const title = kind === 'stripboard' ? 'Stripboard layout' : 'Breadboard layout';
+    const sheet = W.buildSheet(A.doc, L);
+    modal(`<h3>${title}: ${W.esc(A.doc.name)}</h3>${check}
+      <div class="board-wrap">${svgB}</div>
+      <p class="note">${kind === 'stripboard' ? 'Copper strips run left to right (component side shown). ✕ = cut the strip at that hole. Blue = wire links. Round pads = wires to off-board parts.' : 'Blue = jumper wires. Round pads = wires to off-board parts. Net names are shown above or below each column they use.'} The layout favours being easy to follow over being compact.</p>
+      ${sheet}
+      <div class="row-btns" style="margin-top:12px"><button id="layout-print" class="go">Print the build sheet</button></div>`);
+    $('#modal .modal-box').classList.add('wide');
+    $('#layout-print').addEventListener('click', () => {
+      const el = document.getElementById('print');
+      el.innerHTML = `<div class="pr-head"><h1>${W.esc(A.doc.name)}: ${title.toLowerCase()}</h1><div>${new Date().toLocaleDateString()} · Wamplame</div></div><div class="pr-board">${svgB}</div>${sheet}`;
+      document.body.classList.add('printing');
+      const done = () => { document.body.classList.remove('printing'); window.removeEventListener('afterprint', done); };
+      window.addEventListener('afterprint', done);
+      setTimeout(() => window.print(), 50);
+    });
+  }
   function fileBase() { return (A.doc.name || 'circuit').replace(/[^\w\- ]+/g, '').trim() || 'circuit'; }
   function download(text, name, type) {
     const a = document.createElement('a');
@@ -1056,6 +1084,8 @@
       status('Saved ' + fileBase() + '.cir. LTspice and ngspice open it directly.');
     },
     importSpice: () => $('#spice-in').click(),
+    stripboard: () => showLayout('stripboard'),
+    breadboard: () => showLayout('breadboard'),
     starters: () => {
       modal(`<h3>Starter circuits</h3><p class="muted small">Ready-made pedals to open, play with and hear. Your current circuit is replaced (Ctrl Z brings it back).</p><div class="cards">` +
         W.STARTERS.map((x, i) => `<button class="card" data-example="${i}"><b>${W.esc(x.name)}</b><span>${W.esc(x.about)}</span></button>`).join('') + '</div>');

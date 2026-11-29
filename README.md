@@ -24,6 +24,8 @@ Your circuit is saved in the browser automatically; use **File → Save file** t
   DigiKey search links and CSV, KiCad netlist (PCB Editor → File → Import → Netlist), and a SPICE
   netlist that LTspice and ngspice open directly. **File → Open LTspice / SPICE netlist** brings a
   netlist back in (in LTspice: View → SPICE Netlist, then save it).
+- **Export → Stripboard / Breadboard layout**: an automatic, checked layout with a printable
+  build sheet (track cuts, wire links or jumpers, where every part goes, off-board wiring).
 - **Tools → Circuit calculators** (`C`): dividers, filters, op-amp gain, transistor and JFET bias,
   LED resistor and more. Results can be applied to the selected part.
 - **Starter circuits** (top of the left panel): a TS-style overdrive, a two-transistor fuzz, a JFET
@@ -49,6 +51,7 @@ the BSD-licensed ngspice).
 | `js/examples.js` | Starter circuits |
 | `js/chips.js` | FV-1, EEPROM, regulator, crystal, on/off switch |
 | `js/exports.js` | Parts list, KiCad/SPICE export, printing, SPICE/LTspice import |
+| `js/layout.js` | Stripboard and breadboard layouts, build sheets, layout checker |
 | `js/blocks.js` | Circuit blocks (with their intended connections for checking) |
 | `js/plots.js` | Frequency-response and waveform graphs |
 | `js/calculators.js` | Circuit calculators |

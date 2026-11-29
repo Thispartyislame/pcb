@@ -34,5 +34,16 @@ Global namespace `W`. ngspice via `vendor/eecircuit-engine.umd.js` (patched, see
    pots/switches/chips round-trip; SPICE/LTspice netlist import (tags per pin, packed layout).
    Print view (`#print`, body.printing) for schematic PDF via the browser's print dialog.
    Round trip verified: all starters and the FV-1 block re-import with identical results.
-6. Stripboard / breadboard layout with printable build sheet.
+6. DONE: `js/layout.js`. Stripboard: one strip per net; two-lead parts stand across strips
+   (interval-packed into shared columns); TO-92/DIP parts on their own cut segments with wire
+   links; off-board pads. Breadboard: 5-hole column per net (jumpers when full), rails reachable
+   at any column, ICs straddle the gap. `W.verifyLayout` rebuilds connectivity from the board
+   and must report no problems (it catches missing links/cuts/jumpers and moved leads); the UI
+   shows the check. FV-1 needs a SOIC-28 to DIP-28 adapter on boards.
+
+## Testing
+No test runner in the repo. Checks used during development (run with Node + the
+eecircuit-engine package, and Playwright for the UI): every block's `nets` match
+`W.fragmentNets`; starters simulate with no warnings; SPICE export -> import round trip gives
+identical DC and AC results; `W.verifyLayout` passes for every starter and the FV-1 block.
 (Schematic-from-picture dropped: it needs a paid AI service.)

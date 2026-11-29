@@ -42,7 +42,7 @@
         ['pot', 'VR2', 400, 260, 1, { value: '20k', taper: 'B (linear)', pos: 0.5, knobName: 'Tone' }],
         ['ground', 'G2', 400, 290],
         ['capacitor', 'C5', 440, 190, 0, { value: '1u' }],
-        ['pot', 'VR3', 480, 220, 3, { value: '100k', taper: 'A (log)', pos: 0.6, knobName: 'Level' }],
+        ['pot', 'VR3', 480, 220, 3, { value: '100k', taper: 'A (log)', pos: 0.8, knobName: 'Level' }],
         ['ground', 'G3', 480, 250],
         ['output', 'J2', 540, 270],
         ['rail', 'V1', 600, 60, 0, { rail: '+9' }],
