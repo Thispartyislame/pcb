@@ -27,7 +27,12 @@ Global namespace `W`. ngspice via `vendor/eecircuit-engine.umd.js` (patched, see
    it is pin 20 per the package drawing). Simulated as a black box: datasheet loads/bias, dry
    pass-through, ROM program shown from S0-S2/T0. Block "FV-1 effects chip (complete)".
    Net tags named GND (or 0) join ground. Chip pins can be `optional` (no open-pin warning).
-5. Exports: schematic PDF, parts list with supplier search links, netlist, KiCad, LTspice
-   import/export, circuit file.
+5. DONE: `js/exports.js`. `W.packages` maps drawn parts to physical parts (KiCad footprints,
+   TO-92 lead order table `W.TO92`, op-amps packed two per DIP-8). Parts list grouped with
+   Tayda/Mouser/DigiKey search links + CSV. KiCad netlist (S-expr version E) for PCB Editor's
+   Import Netlist. SPICE export (LTspice/ngspice) with `* wamplame:part {json}` marker comments so
+   pots/switches/chips round-trip; SPICE/LTspice netlist import (tags per pin, packed layout).
+   Print view (`#print`, body.printing) for schematic PDF via the browser's print dialog.
+   Round trip verified: all starters and the FV-1 block re-import with identical results.
 6. Stripboard / breadboard layout with printable build sheet.
 (Schematic-from-picture dropped: it needs a paid AI service.)

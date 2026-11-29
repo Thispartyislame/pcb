@@ -173,6 +173,7 @@ Iq vcc vee 1.4m
         (String(p.props.model).startsWith('LED') ? P('M2 -10l5 -7M5 -16l2 -1l0 2M7 -9l5 -7M10 -15l2 -1l0 2') : ''),
       emit: (p, N, ctx) => {
         const m = useModel(ctx, 'diode', p.props.model);
+        if (ctx.opts && ctx.opts.noSense) return [`D${p.name} ${N('a')} ${N('k')} ${m}`];
         const s = 'xs_' + sname(p.name);
         ctx.sense[p.id] = 'vs_' + sname(p.name);
         return [`D${p.name} ${N('a')} ${s} ${m}`, `VS_${sname(p.name)} ${s} ${N('k')} 0`];

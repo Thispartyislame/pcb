@@ -20,6 +20,10 @@ Your circuit is saved in the browser automatically; use **File → Save file** t
   (none, three built-in amps, or your own `.nam` amp model), press **Render**, then play, compare
   with the pedal bypassed, loop, or download a WAV. Rendering takes roughly 2–4 seconds per second
   of audio; "Best" quality is slower.
+- **Export** menu: schematic PDF (print, then "Save as PDF"), parts list with Tayda / Mouser /
+  DigiKey search links and CSV, KiCad netlist (PCB Editor → File → Import → Netlist), and a SPICE
+  netlist that LTspice and ngspice open directly. **File → Open LTspice / SPICE netlist** brings a
+  netlist back in (in LTspice: View → SPICE Netlist, then save it).
 - **Tools → Circuit calculators** (`C`): dividers, filters, op-amp gain, transistor and JFET bias,
   LED resistor and more. Results can be applied to the selected part.
 - **Starter circuits** (top of the left panel): a TS-style overdrive, a two-transistor fuzz, a JFET
@@ -43,6 +47,8 @@ the BSD-licensed ngspice).
 | `js/circuit.js` | Connectivity, netlist building, pre-run and post-run plain-English checks |
 | `js/sim.js` | Runs the ngspice engine |
 | `js/examples.js` | Starter circuits |
+| `js/chips.js` | FV-1, EEPROM, regulator, crystal, on/off switch |
+| `js/exports.js` | Parts list, KiCad/SPICE export, printing, SPICE/LTspice import |
 | `js/blocks.js` | Circuit blocks (with their intended connections for checking) |
 | `js/plots.js` | Frequency-response and waveform graphs |
 | `js/calculators.js` | Circuit calculators |

@@ -208,3 +208,29 @@ main { display: grid; grid-template-columns: 190px 1fr 300px; min-height: 0; }
   .side { display: none; }
   .menus { display: none; }
 }
+
+/* exports */
+.bom-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.bom-table th { text-align: left; color: var(--muted); font-weight: 600; border-bottom: 1px solid var(--line); padding: 4px 6px; }
+.bom-table td { border-bottom: 1px solid var(--line); padding: 4px 6px; vertical-align: top; }
+.bom-table td.q { text-align: right; font-variant-numeric: tabular-nums; }
+.bom-table a { color: var(--wire); margin-right: 8px; }
+.note { color: var(--muted); font-size: 12px; }
+.warn-list { color: var(--warn); font-size: 12.5px; padding-left: 18px; }
+
+/* printing: only the print area is shown, in black on white */
+.print-area { display: none; }
+@media print {
+  body.printing > *:not(#print) { display: none !important; }
+  body.printing { display: block; overflow: visible; background: #fff; height: auto; }
+  body.printing #print { display: block; color: #000; font: 11pt system-ui, sans-serif;
+    --sym: #000; --wire: #000; --ink: #000; --muted: #444; --panel: #fff; --panel2: #fff; --line: #999; --bg: #fff; }
+  #print h1 { font-size: 18pt; margin: 0; }
+  #print h2 { font-size: 13pt; margin: 14pt 0 6pt; page-break-after: avoid; }
+  #print .pr-head { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 1pt solid #000; padding-bottom: 4pt; margin-bottom: 8pt; }
+  #print .pr-svg { width: 100%; height: auto; max-height: 60vh; display: block; }
+  #print .pr-bom { width: 100%; border-collapse: collapse; font-size: 9.5pt; }
+  #print .pr-bom th, #print .pr-bom td { border-bottom: 0.5pt solid #999; padding: 2pt 4pt; text-align: left; }
+  #print .pin-num { fill: #444; }
+  @page { margin: 12mm; }
+}

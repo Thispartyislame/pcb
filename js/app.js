@@ -967,6 +967,13 @@
     e.target.value = '';
   });
 
+  function fileBase() { return (A.doc.name || 'circuit').replace(/[^\w\- ]+/g, '').trim() || 'circuit'; }
+  function download(text, name, type) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([text], { type }));
+    a.download = name; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+  }
   function modal(html) { $('#modal .modal-box').classList.remove('wide'); $('#modal-body').innerHTML = html; $('#modal').hidden = false; }
 
   // ---------------- commands ----------------
@@ -1015,6 +1022,40 @@
     clearWave: () => { A.snapsW = []; drawPlots(); },
     togglePlots: () => { $('#plots').hidden = !$('#plots').hidden; drawPlots(); },
     saveBlock: saveSelectionAsBlock,
+    printSchematic: () => {
+      if (!A.doc.parts.length) { alert('There is nothing to print yet.'); return; }
+      const keep = { sel: A.sel, issues: A.issues, hover: A.hover, volts: A.showVolts };
+      A.sel = new Set(); A.issues = []; A.hover = null; A.showVolts = false;
+      render();
+      const layers = $('#l-wires').outerHTML + $('#l-parts').outerHTML + $('#l-dots').outerHTML;
+      Object.assign(A, { sel: keep.sel, issues: keep.issues, hover: keep.hover, showVolts: keep.volts });
+      render();
+      W.printSchematic(A.doc, layers, bounds(A.doc.parts, A.doc.wires));
+      status('In the print window choose "Save as PDF" as the printer to get a PDF.');
+    },
+    bom: () => {
+      const rows = W.bom(A.doc);
+      if (!rows.length) { alert('There are no parts yet.'); return; }
+      const total = rows.reduce((a, r) => a + r.qty, 0);
+      modal(`<h3>Parts list</h3><p class="note">${total} items. Links search each shop for the part. Transistor lead order and regulator pinouts vary by maker, so check the datasheet of what you buy.</p>
+        <table class="bom-table"><tr><th>Qty</th><th>Part</th><th>Where</th><th>Buy</th></tr>${rows.map((r) => `<tr><td class="q">${r.qty}</td><td>${W.esc(r.desc)}</td><td>${W.esc(r.refs.join(', '))}</td><td>${W.SUPPLIERS.map(([n, f]) => `<a href="${W.esc(f(r.term))}" target="_blank" rel="noopener">${n}</a>`).join('')}</td></tr>`).join('')}</table>
+        <div class="row-btns" style="margin-top:12px"><button id="bom-csv" class="go">Download CSV (for a spreadsheet)</button><button data-cmd="printSchematic">Print schematic + parts list</button></div>`);
+      $('#modal .modal-box').classList.add('wide');
+      $('#bom-csv').addEventListener('click', () => download(W.bomCsv(A.doc), fileBase() + ' - parts.csv', 'text/csv'));
+    },
+    exportKicad: () => {
+      if (!A.doc.parts.length) { alert('There is nothing to export yet.'); return; }
+      download(W.kicadNetlist(A.doc), fileBase() + '.net', 'text/plain');
+      modal(`<h3>KiCad netlist saved</h3><p>In KiCad open the <b>PCB Editor</b>, then <b>File → Import → Netlist…</b> and choose <code>${W.esc(fileBase())}.net</code>. Every part arrives with a standard KiCad footprint and all its connections, ready to place and route.</p>
+        <ul class="tips small"><li>Pots, jacks and switches use common footprints; change any of them in KiCad if yours differ.</li><li>Op-amps are packed two halves per 8-pin chip; the parts list says which is which.</li><li>Check transistor and regulator lead order against your parts' datasheets.</li><li>Net tags and ground symbols become named nets; power arrives on the J_PWR pads.</li></ul>`);
+    },
+    exportSpice: () => {
+      const r = W.spiceExport(A.doc);
+      if (r.error) { alert(r.error); return; }
+      download(r.text, fileBase() + '.cir', 'text/plain');
+      status('Saved ' + fileBase() + '.cir. LTspice and ngspice open it directly.');
+    },
+    importSpice: () => $('#spice-in').click(),
     starters: () => {
       modal(`<h3>Starter circuits</h3><p class="muted small">Ready-made pedals to open, play with and hear. Your current circuit is replaced (Ctrl Z brings it back).</p><div class="cards">` +
         W.STARTERS.map((x, i) => `<button class="card" data-example="${i}"><b>${W.esc(x.name)}</b><span>${W.esc(x.about)}</span></button>`).join('') + '</div>');
@@ -1141,6 +1182,19 @@
     const pl = A.placing, mode = A.mode;
     setMode('select');
     if (mode === 'place') placePart(pl.type, x, y, pl.rot, pl.flip); else insertFrag(pl.frag, x, y);
+  });
+  $('#spice-in').addEventListener('change', async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    try {
+      const { doc, warnings } = W.importSpice(await f.text());
+      doc.name = f.name.replace(/\.[^.]+$/, '');
+      checkpoint();
+      loadDoc(doc, { keepUndo: true });
+      modal(`<h3>Imported ${W.esc(f.name)}</h3><p>${doc.parts.filter((p) => !['tag', 'ground', 'rail'].includes(p.type)).length} parts. Each pin is joined to its net with a named tag, so the drawing is tidy to rearrange rather than finished. Ctrl Z undoes the import.</p>` +
+        (warnings.length ? `<p><b>Notes</b></p><ul class="warn-list">${warnings.map((w) => `<li>${W.esc(w)}</li>`).join('')}</ul>` : ''));
+      run();
+    } catch (err) { alert("That netlist couldn't be imported: " + err.message); }
+    e.target.value = '';
   });
   $('#blocks-in').addEventListener('change', async (e) => {
     const f = e.target.files[0]; if (!f) return;
