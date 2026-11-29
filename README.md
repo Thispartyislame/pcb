@@ -1,0 +1,41 @@
+# Wamplame
+
+A personal guitar-pedal circuit designer and simulator. Draw a circuit, press **Run**, and see the
+voltage at every point, with plain-English warnings that light up the part causing a problem.
+No accounts, no limits, no paid features.
+
+## Use it
+
+Double-click `index.html`. It opens in your browser and works offline; nothing to install.
+Your circuit is saved in the browser automatically; use **File → Save file** to keep a copy.
+
+- Pick a part on the left, click the grid to place it. `R` rotates, `H`/`V` flip.
+- Drag from the end of a pin to draw a wire (or press `W`).
+- Values: `4k7` = 4.7 kΩ, `100n` = 100 nF, `2M2` = 2.2 MΩ, `M` = mega, `m` = milli.
+- Press **Run** (or `Ctrl Enter`). With **Live** ticked it re-runs after every change.
+- **File → Examples** has a transistor booster and an op-amp drive to try.
+- Press `?` for all keyboard shortcuts.
+
+## How it works
+
+Plain HTML/CSS/JS, no build step. The simulator is ngspice compiled to WebAssembly
+(`vendor/eecircuit-engine.umd.js`, from the MIT-licensed EEcircuit-engine package, which bundles
+the BSD-licensed ngspice).
+
+| File | What it does |
+|---|---|
+| `js/units.js` | Parse/format values (`4k7`, `2M2`) |
+| `js/parts.js` | Part library: pins, symbols, properties, SPICE models and netlist output |
+| `js/circuit.js` | Connectivity, netlist building, pre-run and post-run plain-English checks |
+| `js/sim.js` | Runs the ngspice engine |
+| `js/examples.js` | Example circuits |
+| `js/app.js` | Editor, panels, menus, keyboard |
+
+Device models are approximate (pedal-level accuracy). The op-amp is a behavioural model with
+gain-bandwidth and output swing per part number.
+
+### Vendor patch
+
+`vendor/eecircuit-engine.umd.js` is version 1.9.0 with one change so it loads from a local file:
+in `function se()`, `new URL(\`data:application/wasm;base64,...\`,\`\`+{}.url)` had its second
+argument removed (an invalid base URL threw under `file://`). Reapply if the file is updated.
