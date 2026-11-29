@@ -62,6 +62,7 @@
       try { localStorage.setItem(STORE, JSON.stringify(A.doc)); $('#save-state').textContent = 'Saved in this browser'; }
       catch { $('#save-state').textContent = 'Not saved (browser storage blocked). Use File → Save file.'; }
     }, 400);
+    if (W.audioCircuitChanged) W.audioCircuitChanged();
     if (A.hasRun && $('#live').checked && !opts.noRun) { clearTimeout(liveT); liveT = setTimeout(run, opts.fast ? 30 : 250); }
   }
 
@@ -1014,6 +1015,7 @@
   try { const t = localStorage.getItem('wamplame.theme'); if (t) document.documentElement.dataset.theme = t; } catch {}
   A.doc = blankDoc();
   renderPalette();
+  W.audioInit();
   let saved = null;
   try { saved = JSON.parse(localStorage.getItem(STORE) || 'null'); } catch {}
   requestAnimationFrame(() => {

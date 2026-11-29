@@ -16,6 +16,10 @@ Your circuit is saved in the browser automatically; use **File → Save file** t
 - The graphs under the drawing show the **frequency response** and the **waveform** of a test
   note at the output (set the note and level on the Guitar input). **Snapshot** keeps a curve to
   compare against; click a graph to enlarge it. Knob changes update everything live.
+- **Hear it** (bottom of the right panel): pick a guitar clip or your own recording, an amp
+  (none, three built-in amps, or your own `.nam` amp model), press **Render**, then play, compare
+  with the pedal bypassed, loop, or download a WAV. Rendering takes roughly 2–4 seconds per second
+  of audio; "Best" quality is slower.
 - **Tools → Circuit calculators** (`C`): dividers, filters, op-amp gain, transistor and JFET bias,
   LED resistor and more. Results can be applied to the selected part.
 - **File → Examples** has a transistor booster and an op-amp drive to try.
@@ -36,6 +40,8 @@ the BSD-licensed ngspice).
 | `js/examples.js` | Example circuits |
 | `js/plots.js` | Frequency-response and waveform graphs |
 | `js/calculators.js` | Circuit calculators |
+| `js/audio.js` | Guitar clips, rendering audio through the circuit, amps, playback, WAV |
+| `js/nam.js` | Neural Amp Modeler (.nam) WaveNet player |
 | `js/app.js` | Editor, panels, menus, keyboard |
 
 Device models are approximate (pedal-level accuracy). The op-amp is a behavioural model with

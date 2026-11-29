@@ -165,6 +165,21 @@ main { display: grid; grid-template-columns: 190px 1fr 300px; min-height: 0; }
 .modal-x { position: absolute; top: 8px; right: 10px; background: none; border: 0; font-size: 20px; color: var(--muted); }
 .netlist { background: var(--panel2); padding: 10px; border-radius: 6px; font: 11.5px/1.45 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; word-break: break-all; }
 
+.audio-panel { padding: 4px 12px 16px; border-top: 1px solid var(--line); margin-top: auto; }
+.au-h { margin: 12px 0 2px; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.au-p { margin: 0 0 10px; }
+.au-file { display: flex; align-items: center; gap: 8px; margin: -4px 0 9px; }
+.au-file[hidden] { display: none; }
+.au-file button { background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 4px 9px; }
+.au-file span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-btns button.go { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 700; }
+.row-btns button:disabled { opacity: .45; cursor: default; }
+.au-prog { height: 6px; background: var(--panel2); border-radius: 3px; overflow: hidden; margin: 8px 0 4px; }
+.au-prog div { height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+.au-msg { margin: 6px 0; min-height: 1.2em; color: var(--muted); }
+.au-msg.bad { color: var(--err); }
+.au-play { margin-top: 6px; align-items: center; }
+
 @media (max-width: 900px) {
   .plots { grid-template-columns: 1fr; height: 360px; }
   .calc-wrap { grid-template-columns: 1fr; }

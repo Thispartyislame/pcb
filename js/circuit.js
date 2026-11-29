@@ -137,7 +137,7 @@
 
   // ---------- build netlist + pre-run checks ----------
   // Returns { netlist, issues, conn, ctx } ; issues: {level:'error'|'warn'|'info', text, parts:[ids], wires:[ids]}
-  W.build = function (doc, analysis) {
+  W.build = function (doc, analysis, opts = {}) {
     const issues = [];
     const add = (level, text, parts = [], wires = []) => issues.push({ level, text, parts, wires });
     const conn = W.connect(doc);
@@ -248,7 +248,7 @@
       return n ? n.name : (r.startsWith('-') ? 'vm' : 'vp') + sname(r.replace(/^[+-]/, ''));
     };
     const ctx = {
-      models: {}, sense: {}, hi: railNet(hiRail), lo: rails[loRail] < 0 ? railNet(loRail) : '0', railSources: {},
+      opts, models: {}, sense: {}, hi: railNet(hiRail), lo: rails[loRail] < 0 ? railNet(loRail) : '0', railSources: {},
       problem: (p, text) => add('error', text, [p.id]),
     };
     const lines = ['* Wamplame circuit: ' + (doc.name || 'Untitled')];
@@ -268,7 +268,8 @@
     let i = 0;
     for (const n of conn.nets) if (n.name !== '0') lines.push(`RLEAK${i++} ${n.name} 0 1e10`);
     lines.push(...Object.values(ctx.models));
-    lines.push('.options gmin=1e-12 reltol=1e-4');
+    lines.push('.options gmin=1e-12 reltol=1e-4' + (opts.interp ? ' interp' : ''));
+    if (opts.ic) lines.push(opts.ic);
     lines.push(analysis || '.op');
     lines.push('.end');
     return { netlist: lines.join('\n'), issues, conn, ctx, rails };

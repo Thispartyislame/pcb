@@ -1,0 +1,407 @@
+// Hearing the circuit: guitar clips, file loading, chunked ngspice rendering,
+// built-in amps, .nam amp models, playback and WAV export.
+(function () {
+  const W = (window.W = window.W || {});
+  const RATE = 48000;
+  const $ = (s) => document.querySelector(s);
+
+  // ---------------- synthesized guitar clips (plucked-string synthesis) ----------------
+  const midiHz = (m) => 440 * Math.pow(2, (m - 69) / 12);
+  function pluck(out, rate, t0, midi, dur, amp, o = {}) {
+    const f = midiHz(midi);
+    const N = rate / f, n = Math.floor(N), frac = N - n;
+    const len = n + 2;
+    const buf = new Float32Array(len);
+    // excitation: noise, softened for a darker attack
+    let lp = 0;
+    const soft = o.mute ? 0.25 : o.bright ?? 0.55;
+    for (let i = 0; i < len; i++) { lp += soft * ((Math.random() * 2 - 1) - lp); buf[i] = lp; }
+    const decay = o.mute ? 0.93 : o.decay ?? 0.9975;
+    const start = Math.floor(t0 * rate), total = Math.floor((dur + (o.mute ? 0.05 : 0.12)) * rate);
+    const relAt = Math.floor(dur * rate);
+    const pickD = Math.max(1, Math.round(N * (o.pick ?? 0.13)));
+    const hist = new Float32Array(pickD + 1);
+    let idx = 0, prev = 0;
+    for (let i = 0; i < total && start + i < out.length; i++) {
+      const a = buf[idx], b = buf[(idx + 1) % len];
+      const y = a + frac * (b - a);
+      let d = decay;
+      if (i > relAt) d *= 0.985; // note released: damp quickly
+      const nv = d * 0.5 * (y + prev);
+      prev = y;
+      buf[idx] = nv;
+      idx = (idx + 1) % n;
+      // pickup sees the string minus its reflection from the pick point (comb filter)
+      const hp = i % (pickD + 1);
+      const s = y - hist[hp];
+      hist[hp] = y;
+      out[start + i] += amp * s;
+    }
+  }
+  function strum(out, rate, t, notes, dur, amp, o = {}) {
+    const order = o.up ? notes.slice().reverse() : notes;
+    order.forEach((m, i) => pluck(out, rate, t + i * (o.spread ?? 0.012), m, dur - i * 0.012, amp * (o.up ? 0.8 : 1), o));
+  }
+  const CH = {
+    G: [43, 47, 50, 55, 59, 67], C: [48, 52, 55, 60, 64], D: [50, 57, 62, 66], Am: [45, 52, 57, 60, 64], Em: [40, 47, 52, 55, 59, 64],
+    E5: [40, 47, 52], A5: [45, 52, 57], D5: [50, 57, 62], G5: [43, 50, 55], C5: [48, 55, 60], F5: [41, 48, 53],
+  };
+  const CLIPS = [
+    {
+      id: 'riff', name: 'Power-chord riff', secs: 6.2,
+      make(o, r) {
+        const q = 0.25; let t = 0.05;
+        for (let bar = 0; bar < 2; bar++) {
+          for (let i = 0; i < 4; i++) { strum(o, r, t, CH.E5, q * 0.9, 0.9, { mute: true, spread: 0.006 }); t += q; }
+          strum(o, r, t, CH.G5, q * 2, 1, { spread: 0.008 }); t += q * 2;
+          strum(o, r, t, CH.A5, q * 2, 1, { spread: 0.008 }); t += q * 2;
+        }
+        strum(o, r, t, CH.C5, q * 2, 1); t += q * 2; strum(o, r, t, CH.D5, q * 2, 1); t += q * 2;
+        strum(o, r, t, CH.E5, 1.1, 1, { spread: 0.01 });
+      },
+    },
+    {
+      id: 'chords', name: 'Open chords, strummed', secs: 6.6,
+      make(o, r) {
+        let t = 0.05; const q = 0.4;
+        for (const c of ['G', 'C', 'D', 'G']) {
+          strum(o, r, t, CH[c], q * 1.6, 0.8); t += q;
+          strum(o, r, t, CH[c], q * 0.9, 0.5, { up: true }); t += q * 0.5;
+          strum(o, r, t, CH[c], q * 1.2, 0.7); t += q * 0.5;
+          strum(o, r, t, CH[c], q * 0.9, 0.5, { up: true }); t += q * 0.6;
+        }
+        strum(o, r, t, CH.G, 1.6, 0.9);
+      },
+    },
+    {
+      id: 'lead', name: 'Single-note lead', secs: 6,
+      make(o, r) {
+        const ph = [[57, 0.25], [60, 0.25], [62, 0.25], [64, 0.5], [67, 0.25], [69, 0.75], [67, 0.25], [64, 0.25], [62, 0.5], [60, 0.25], [57, 1.0], [64, 0.25], [62, 0.25], [60, 0.25], [57, 1.1]];
+        let t = 0.05;
+        for (const [m, d] of ph) { pluck(o, r, t, m, d * 1.05, 1, { bright: 0.7, decay: 0.998 }); t += d; }
+      },
+    },
+    {
+      id: 'arp', name: 'Clean arpeggio', secs: 6.5,
+      make(o, r) {
+        let t = 0.05; const q = 0.19;
+        for (const c of ['Am', 'C', 'G', 'D']) {
+          const ns = CH[c].slice(-4);
+          for (const m of [ns[0], ns[1], ns[2], ns[3], ns[2], ns[1], ns[3], ns[2]]) { pluck(o, r, t, m, 1.3, 0.7, { bright: 0.45 }); t += q; }
+        }
+        strum(o, r, t, CH.Am, 1.4, 0.7);
+      },
+    },
+    {
+      id: 'chug', name: 'Low E chug', secs: 4.4,
+      make(o, r) {
+        const q = 0.125; let t = 0.05;
+        const pat = [1, 0, 0, 1, 0, 0, 1, 0, 1, 0, 0, 1, 0, 0, 2, 2];
+        for (let rep = 0; rep < 2; rep++) for (const a of pat) {
+          if (a === 2) strum(o, r, t, CH.F5, q * 0.95, 1, { spread: 0.005 });
+          else pluck(o, r, t, 40, q * 0.9, a ? 1.1 : 0.75, { mute: true });
+          t += q;
+        }
+        strum(o, r, t, CH.E5, 0.4, 1, { spread: 0.006 });
+      },
+    },
+    {
+      id: 'sustain', name: 'Sustained notes', secs: 6,
+      make(o, r) { pluck(o, r, 0.05, 57, 2.9, 1, { decay: 0.9993, bright: 0.6 }); pluck(o, r, 3.0, 64, 2.9, 1, { decay: 0.9993, bright: 0.6 }); },
+    },
+  ];
+  W.CLIPS = CLIPS;
+  function makeClip(id) {
+    const c = CLIPS.find((x) => x.id === id);
+    const out = new Float32Array(Math.ceil(c.secs * RATE));
+    c.make(out, RATE);
+    return normalize(out);
+  }
+  function normalize(a) {
+    let m = 0; for (const v of a) m = Math.max(m, Math.abs(v));
+    if (m > 0) for (let i = 0; i < a.length; i++) a[i] /= m;
+    return a;
+  }
+
+  // ---------------- browser audio helpers ----------------
+  let actx = null;
+  const ac = () => (actx = actx || new (window.AudioContext || window.webkitAudioContext)());
+  async function resample(data, from, to) {
+    if (from === to) return data;
+    const len = Math.max(1, Math.round((data.length * to) / from));
+    const oc = new OfflineAudioContext(1, len, to);
+    const b = oc.createBuffer(1, data.length, from);
+    b.copyToChannel(data, 0);
+    const s = oc.createBufferSource(); s.buffer = b; s.connect(oc.destination); s.start();
+    return (await oc.startRendering()).getChannelData(0).slice();
+  }
+  async function decodeFile(file) {
+    const buf = await ac().decodeAudioData(await file.arrayBuffer());
+    const mono = new Float32Array(buf.length);
+    for (let c = 0; c < buf.numberOfChannels; c++) { const d = buf.getChannelData(c); for (let i = 0; i < d.length; i++) mono[i] += d[i] / buf.numberOfChannels; }
+    return resample(mono, buf.sampleRate, RATE);
+  }
+
+  // ---------------- circuit rendering (chunked transient) ----------------
+  W.renderCircuit = async function (doc, volts, quality, onProgress, isCancelled) {
+    const rate = quality === 'best' ? 48000 : 24000;
+    const pre = W.build(doc);
+    if (!pre.netlist) throw new Error((pre.issues.find((i) => i.level === 'error') || { text: 'Fix the problems in the list first.' }).text);
+    if (!pre.ctx.inputNet || !pre.ctx.outputNet) throw new Error('Add a Guitar input and an Output so there is somewhere for the sound to go in and come out.');
+    const x = await resample(volts, RATE, rate);
+    const n = x.length, CHK = Math.round(rate * 0.05), PRE = Math.round(rate * 0.001);
+    const out = new Float32Array(n);
+    let icLine = null;
+    for (let s = 0; s < n; s += CHK) {
+      if (isCancelled()) throw new Error('cancelled');
+      const len = Math.min(CHK, n - s), st = s ? s - PRE : 0, ln = len + (s ? PRE : 0);
+      const pts = new Array(ln + 1);
+      for (let i = 0; i <= ln; i++) pts[i] = (i / rate).toExponential(7) + ' ' + (x[st + i] || 0).toFixed(6);
+      const b = W.build(doc, `.tran ${W.spiceNum(1 / rate)} ${W.spiceNum(ln / rate)} 0 ${W.spiceNum(1 / rate)}${icLine ? ' uic' : ''}`, { inputPwl: pts.join(' '), interp: true, ic: icLine });
+      const { result, errors } = await W.sim.run(b.netlist);
+      if (!result) throw new Error(W.explainSimError(errors, b).text);
+      const vec = (name) => result.data.find((d) => d.name.toLowerCase() === name.toLowerCase());
+      const tt = vec('time').values, vo = vec(`v(${b.ctx.outputNet})`).values;
+      let kIc = -1;
+      for (let j = 0; j < tt.length; j++) {
+        const idx = st + Math.round(tt[j] * rate);
+        if (idx >= s && idx < s + len) out[idx] = vo[j];
+        if (idx === s + len - PRE) kIc = j;
+      }
+      if (kIc < 0) kIc = tt.length - 1;
+      const ic = [];
+      for (const d of result.data) { const m = d.name.match(/^v\((.+)\)$/i); if (m) ic.push(`v(${m[1]})=${W.spiceNum(d.values[kIc])}`); }
+      icLine = '.ic ' + ic.join(' ');
+      onProgress((s + len) / n);
+    }
+    return resample(out, rate, RATE);
+  };
+
+  // ---------------- amps ----------------
+  // Signal reference: 1 V peak at the amp input = 0 dBFS.
+  function curve(gain, bias = 0) {
+    const c = new Float32Array(4097), off = Math.tanh(bias), norm = Math.tanh(gain + bias) - off;
+    for (let i = 0; i < c.length; i++) { const x = (i / (c.length - 1)) * 2 - 1; c[i] = (Math.tanh(gain * x + bias) - off) / Math.abs(norm); }
+    return c;
+  }
+  const BUILTIN_AMPS = {
+    clean: { name: 'Clean combo', chain: (n) => [n.gain(2), n.shape(1.2), n.shelf('lowshelf', 120, 2), n.peak(700, -2, 0.8), n.shelf('highshelf', 3000, 2), n.gain(0.8), n.shape(0.8), ...n.cab()] },
+    crunch: { name: 'Crunch', chain: (n) => [n.hp(110), n.gain(10), n.shape(2.5, 0.2), n.peak(900, 4, 0.9), n.gain(0.5), n.shape(1.5), n.shelf('highshelf', 3500, -2), n.gain(0.7), ...n.cab()] },
+    high: { name: 'High gain', chain: (n) => [n.hp(250), n.gain(30), n.shape(3, 0.25), n.lp(6500), n.hp(160), n.gain(6), n.shape(3), n.peak(650, -6, 0.7), n.shelf('lowshelf', 110, 3), n.shelf('highshelf', 2800, 3), n.gain(0.5), ...n.cab()] },
+  };
+  async function runBuiltin(type, data, trimDb) {
+    const oc = new OfflineAudioContext(1, data.length, RATE);
+    const b = oc.createBuffer(1, data.length, RATE); b.copyToChannel(data, 0);
+    const src = oc.createBufferSource(); src.buffer = b;
+    const biq = (t, f, g = 0, q = 0.707) => { const x = oc.createBiquadFilter(); x.type = t; x.frequency.value = f; x.gain.value = g; x.Q.value = q; return x; };
+    const n = {
+      gain: (g) => { const x = oc.createGain(); x.gain.value = g; return x; },
+      shape: (g, bias) => { const x = oc.createWaveShaper(); x.curve = curve(g, bias); x.oversample = '4x'; return x; },
+      hp: (f) => biq('highpass', f), lp: (f) => biq('lowpass', f),
+      peak: (f, g, q) => biq('peaking', f, g, q), shelf: (t, f, g) => biq(t, f, g),
+      cab: () => [biq('highpass', 75, 0, 0.8), biq('peaking', 120, 3, 1), biq('peaking', 450, -3, 1), biq('peaking', 2300, 3, 1.3), biq('lowpass', 4800, 0, 0.9), biq('lowpass', 6500, 0, 0.7)],
+    };
+    const nodes = [n.gain(Math.pow(10, trimDb / 20)), ...BUILTIN_AMPS[type].chain(n)];
+    let prev = src; for (const x of nodes) { prev.connect(x); prev = x; }
+    prev.connect(oc.destination); src.start();
+    return (await oc.startRendering()).getChannelData(0).slice();
+  }
+  async function runAmp(amp, volts, trimDb, onProgress, isCancelled) {
+    if (amp === 'direct') { const g = 0.5 * Math.pow(10, trimDb / 20); return volts.map((v) => v * g); }
+    if (BUILTIN_AMPS[amp]) return runBuiltin(amp, volts, trimDb);
+    const m = S.nam;
+    if (!m) throw new Error('Load a .nam amp model first.');
+    // calibrate: the model's input level if it states one, else 1 V peak = 0 dBFS
+    const fsPeak = m.inputDbu != null ? 0.7746 * Math.pow(10, m.inputDbu / 20) * Math.SQRT2 : 1;
+    const g = Math.pow(10, trimDb / 20) / fsPeak;
+    let x = volts.map((v) => v * g);
+    x = await resample(x, RATE, m.rate);
+    const y = await m.process(x, onProgress, isCancelled);
+    return resample(y, m.rate, RATE);
+  }
+
+  // ---------------- WAV ----------------
+  function wav(data, rate) {
+    const b = new ArrayBuffer(44 + data.length * 2), v = new DataView(b);
+    const str = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+    str(0, 'RIFF'); v.setUint32(4, 36 + data.length * 2, true); str(8, 'WAVE'); str(12, 'fmt ');
+    v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, rate, true);
+    v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); str(36, 'data'); v.setUint32(40, data.length * 2, true);
+    for (let i = 0; i < data.length; i++) v.setInt16(44 + i * 2, Math.max(-1, Math.min(1, data[i])) * 32767, true);
+    return new Blob([b], { type: 'audio/wav' });
+  }
+
+  // ---------------- panel ----------------
+  const S = { file: null, fileName: '', nam: null, result: null, dry: null, circuitOut: null, input: null, key: null, ampKey: null, busy: false, cancel: false, playing: null };
+  W.audioState = S;
+
+  function panelHtml() {
+    return `<h4 class="au-h">Hear it</h4>
+      <p class="muted small au-p">Play a guitar through your circuit and an amp.</p>
+      <label class="field"><span>1. Guitar</span><select id="au-src">${CLIPS.map((c) => `<option value="${c.id}">${W.esc(c.name)}</option>`).join('')}<option value="file">Your own recording…</option></select></label>
+      <div id="au-file-row" class="au-file" hidden><button id="au-file-btn">Choose audio file</button><span id="au-file-name" class="muted small"></span></div>
+      <input type="file" id="au-file" accept="audio/*,.wav,.mp3,.m4a,.flac,.ogg" hidden>
+      <label class="field"><span>Guitar level</span><select id="au-level">
+        <option value="0.1">Soft single-coil (100 mV peaks)</option><option value="0.3" selected>Humbucker (300 mV peaks)</option><option value="1">Hot pickups, hard playing (1 V peaks)</option></select></label>
+      <label class="field"><span>2. Amp</span><select id="au-amp"><option value="direct">No amp (straight out)</option>
+        ${Object.entries(BUILTIN_AMPS).map(([k, a]) => `<option value="${k}">${a.name}</option>`).join('')}<option value="nam">Your amp model (.nam)</option></select></label>
+      <div id="au-nam-row" class="au-file" hidden><button id="au-nam-btn">Load .nam file</button><span id="au-nam-name" class="muted small"></span></div>
+      <input type="file" id="au-nam" accept=".nam,.json" hidden>
+      <label class="field"><span>Amp input level <b id="au-trim-v">0 dB</b></span><div class="knob"><input type="range" id="au-trim" min="-24" max="24" step="1" value="0"></div></label>
+      <label class="field"><span>Quality</span><select id="au-q"><option value="fast">Fast (simulates at 24 kHz)</option><option value="best">Best (simulates at 48 kHz, slower)</option></select></label>
+      <div class="row-btns"><button id="au-render" class="go">3. Render</button><button id="au-cancel" hidden>Cancel</button></div>
+      <div class="au-prog" id="au-prog" hidden><div id="au-bar"></div></div>
+      <div id="au-msg" class="small au-msg"></div>
+      <div class="row-btns au-play">
+        <button id="au-play" disabled>▶ Play result</button><button id="au-dry" disabled>▶ Without the pedal</button><button id="au-stop">■ Stop</button>
+      </div>
+      <div class="row-btns au-play"><label class="chk"><input type="checkbox" id="au-loop"> Loop</label><button id="au-wav" disabled>Download WAV</button></div>
+      <label class="field"><span>Volume</span><div class="knob"><input type="range" id="au-vol" min="0" max="100" value="70"></div></label>`;
+  }
+
+  function msg(t, bad) { const m = $('#au-msg'); m.textContent = t; m.classList.toggle('bad', !!bad); }
+  function progress(f, label) {
+    $('#au-prog').hidden = f == null;
+    if (f != null) $('#au-bar').style.width = Math.round(f * 100) + '%';
+    if (label) msg(label);
+  }
+  const docKey = () => JSON.stringify({ p: W.app.doc.parts, w: W.app.doc.wires, pw: W.app.doc.power, c: W.app.doc.customPower });
+  const srcKey = () => [$('#au-src').value, $('#au-src').value === 'file' ? S.fileName : '', $('#au-level').value, $('#au-q').value].join('|');
+  const ampKey = () => [$('#au-amp').value, $('#au-trim').value, S.nam ? S.nam.name : ''].join('|');
+
+  async function getInput() {
+    const lvl = +$('#au-level').value;
+    let base;
+    if ($('#au-src').value === 'file') {
+      if (!S.file) throw new Error('Choose an audio file first.');
+      base = normalize(S.file.slice());
+    } else base = makeClip($('#au-src').value);
+    return base.map((v) => v * lvl);
+  }
+
+  async function render() {
+    if (S.busy) return;
+    stop();
+    S.busy = true; S.cancel = false;
+    $('#au-render').disabled = true; $('#au-cancel').hidden = false;
+    const cancelled = () => S.cancel;
+    const t0 = performance.now();
+    try {
+      const key = docKey() + '#' + srcKey();
+      if (S.key !== key || !S.circuitOut) {
+        progress(0, 'Simulating the circuit…');
+        S.input = await getInput();
+        S.circuitOut = await W.renderCircuit(W.app.doc, S.input, $('#au-q').value, (f) => progress(f * 0.98, `Simulating the circuit… ${Math.round(f * 100)}%`), cancelled);
+        S.key = key; S.dry = null;
+      }
+      const amp = $('#au-amp').value, trim = +$('#au-trim').value;
+      progress(0.99, amp === 'nam' ? 'Running the amp model…' : 'Running the amp…');
+      S.result = await runAmp(amp, S.circuitOut, trim, (f) => progress(f, `Running the amp model… ${Math.round(f * 100)}%`), cancelled);
+      S.ampKey = ampKey();
+      const secs = ((performance.now() - t0) / 1000).toFixed(1);
+      let peak = 0; for (const v of S.circuitOut) peak = Math.max(peak, Math.abs(v));
+      msg(`Done in ${secs} s. The pedal's output peaks at ${W.formatVolts(peak)}.`);
+      progress(null);
+      $('#au-play').disabled = $('#au-dry').disabled = $('#au-wav').disabled = false;
+      play('result');
+    } catch (e) {
+      progress(null);
+      msg(e.message === 'cancelled' ? 'Cancelled.' : e.message, e.message !== 'cancelled');
+    }
+    S.busy = false;
+    $('#au-render').disabled = false; $('#au-cancel').hidden = true;
+  }
+
+  async function play(which) {
+    stop();
+    let data = S.result;
+    if (which === 'dry') {
+      if (!S.dry || S.dryAmp !== ampKey()) {
+        msg('Preparing the guitar without the pedal…');
+        try { S.dry = await runAmp($('#au-amp').value, S.input, +$('#au-trim').value, null, () => S.cancel); S.dryAmp = ampKey(); }
+        catch (e) { msg(e.message, true); return; }
+        msg('Playing the guitar straight into the amp, without the pedal.');
+      }
+      data = S.dry;
+    }
+    if (!data) return;
+    const c = ac();
+    if (c.state === 'suspended') await c.resume();
+    const b = c.createBuffer(1, data.length, RATE); b.copyToChannel(data, 0);
+    const src = c.createBufferSource(); src.buffer = b; src.loop = $('#au-loop').checked;
+    const g = c.createGain(); g.gain.value = Math.pow(+$('#au-vol').value / 100, 2);
+    const lim = c.createDynamicsCompressor();
+    lim.threshold.value = -3; lim.knee.value = 0; lim.ratio.value = 20; lim.attack.value = 0.002; lim.release.value = 0.1;
+    src.connect(g).connect(lim).connect(c.destination);
+    src.start();
+    S.playing = { src, g };
+    src.onended = () => { if (S.playing && S.playing.src === src) S.playing = null; };
+    if (which === 'result' && S.ampKey !== ampKey()) msg('The amp settings changed. Press Render to hear them.');
+  }
+  function stop() { if (S.playing) { try { S.playing.src.stop(); } catch {} S.playing = null; } }
+
+  function markStale() {
+    if (!S.result) return;
+    if (S.key && S.key !== docKey() + '#' + srcKey()) msg('The circuit has changed since the last render. Press Render to hear it.');
+  }
+  W.audioCircuitChanged = markStale;
+
+  function init() {
+    const box = document.createElement('section');
+    box.className = 'audio-panel'; box.id = 'audio';
+    box.innerHTML = panelHtml();
+    document.querySelector('.side').appendChild(box);
+    $('#au-src').addEventListener('change', () => { $('#au-file-row').hidden = $('#au-src').value !== 'file'; markStale(); });
+    $('#au-file-btn').addEventListener('click', () => $('#au-file').click());
+    $('#au-file').addEventListener('change', async (e) => {
+      const f = e.target.files[0]; if (!f) return;
+      try {
+        msg('Reading ' + f.name + '…');
+        const d = await decodeFile(f);
+        const max = 30 * RATE;
+        S.file = d.length > max ? d.slice(0, max) : d; S.fileName = f.name;
+        $('#au-file-name').textContent = f.name + (d.length > max ? ' (first 30 s)' : '');
+        msg(`Loaded ${(S.file.length / RATE).toFixed(1)} s of audio. Longer clips take longer to render.`);
+      } catch (err) { msg("That audio file couldn't be read: " + err.message, true); }
+      e.target.value = '';
+    });
+    $('#au-amp').addEventListener('change', () => { $('#au-nam-row').hidden = $('#au-amp').value !== 'nam'; });
+    $('#au-nam-btn').addEventListener('click', () => $('#au-nam').click());
+    $('#au-nam').addEventListener('change', async (e) => {
+      const f = e.target.files[0]; if (!f) return;
+      try {
+        const text = await f.text();
+        S.nam = W.loadNam(text);
+        S.nam.name = S.nam.name === 'NAM model' ? f.name.replace(/\.(nam|json)$/i, '') : S.nam.name;
+        $('#au-nam-name').textContent = S.nam.name;
+        msg(`Loaded amp model "${S.nam.name}" (${S.nam.rate / 1000} kHz${S.nam.inputDbu != null ? `, calibrated for ${S.nam.inputDbu} dBu input` : ''}).`);
+        try { localStorage.setItem('wamplame.nam', JSON.stringify({ name: S.nam.name, text })); } catch {}
+      } catch (err) { msg("That amp model couldn't be loaded: " + err.message, true); }
+      e.target.value = '';
+    });
+    try {
+      const saved = JSON.parse(localStorage.getItem('wamplame.nam') || 'null');
+      if (saved) { S.nam = W.loadNam(saved.text); S.nam.name = saved.name; $('#au-nam-name').textContent = saved.name; }
+    } catch {}
+    $('#au-trim').addEventListener('input', () => { $('#au-trim-v').textContent = (+$('#au-trim').value > 0 ? '+' : '') + $('#au-trim').value + ' dB'; });
+    $('#au-render').addEventListener('click', render);
+    $('#au-cancel').addEventListener('click', () => { S.cancel = true; });
+    $('#au-play').addEventListener('click', () => play('result'));
+    $('#au-dry').addEventListener('click', () => play('dry'));
+    $('#au-stop').addEventListener('click', stop);
+    $('#au-loop').addEventListener('change', () => { if (S.playing) S.playing.src.loop = $('#au-loop').checked; });
+    $('#au-vol').addEventListener('input', () => { if (S.playing) S.playing.g.gain.value = Math.pow(+$('#au-vol').value / 100, 2); });
+    $('#au-wav').addEventListener('click', () => {
+      if (!S.result) return;
+      const peak = S.result.reduce((m, v) => Math.max(m, Math.abs(v)), 0) || 1;
+      const scaled = peak > 0.98 ? S.result.map((v) => (v / peak) * 0.98) : S.result;
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(wav(scaled, RATE));
+      a.download = (W.app.doc.name || 'circuit').replace(/[^\w\- ]+/g, '').trim() + ' - ' + $('#au-src').selectedOptions[0].textContent.replace(/[^\w\- ]+/g, '').trim() + '.wav';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+    });
+  }
+  W.audioInit = init;
+  W.audioInternals = { makeClip, runAmp, wav };
+})();

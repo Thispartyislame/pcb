@@ -265,6 +265,7 @@ Iq vcc vee 1.4m
       emit: (p, N, ctx) => {
         const a = W.parseValue(p.props.level), f = W.parseValue(p.props.freq);
         ctx.inputNet = N('o');
+        if (ctx.opts && ctx.opts.inputPwl) return [`V${p.name} ${N('o')} 0 PWL(${ctx.opts.inputPwl})`];
         return [`V${p.name} ${N('o')} 0 DC 0 AC 1 SIN(0 ${num(isFinite(a) ? a : 0.1)} ${num(isFinite(f) ? f : 220)})`];
       },
     },
