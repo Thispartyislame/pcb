@@ -287,6 +287,11 @@
     if (A.mode === 'place' && A.placing) {
       s += partSvg({ ...A.placing, x: cx, y: cy, name: nextName(W.PARTS[A.placing.type].prefix), props: defaultProps(A.placing.type) }, true);
     }
+    if (A.mode === 'block' && A.placing) {
+      const f = A.placing.frag;
+      for (const w of f.wires) s += `<line class="wprev" x1="${w.x1 + cx}" y1="${w.y1 + cy}" x2="${w.x2 + cx}" y2="${w.y2 + cy}"/>`;
+      for (const p of f.parts) s += partSvg({ ...p, x: p.x + cx, y: p.y + cy }, true);
+    }
     if (A.mode === 'wire') {
       s += `<circle class="wcur" cx="${cx}" cy="${cy}" r="3"/>`;
       if (A.wire) for (const sg of route(A.wire.x, A.wire.y, cx, cy)) s += `<line class="wprev" x1="${sg[0]}" y1="${sg[1]}" x2="${sg[2]}" y2="${sg[3]}"/>`;
@@ -299,6 +304,7 @@
     const hints = {
       select: 'Click a part to select it · drag to move · drag empty space to box-select · start a wire by dragging from a pin end or pressing W',
       place: 'Click to place · R rotates · H flips · Esc cancels',
+      block: 'Click to drop the block · Esc cancels',
       wire: A.wire ? 'Click to add a corner · click a pin or wire to finish · double-click or Esc to stop' : 'Click where the wire starts · Esc to stop',
     };
     $('#hint').textContent = hints[A.mode];
@@ -337,8 +343,83 @@
         s += `<button class="pal-item" data-place="${type}" title="${label}${k ? ' (' + k + ')' : ''}"><svg viewBox="${vb}" class="pal-icon">${icon}</svg><span>${label}</span>${k ? `<kbd>${k}</kbd>` : ''}</button>`;
       }
     }
-    $('#palette').innerHTML = s;
+    s += `<div class="pal-group">Circuit blocks</div>`;
+    const groups = [...new Set(W.BLOCKS.map((b) => b.group))];
+    for (const g of groups) {
+      s += `<details class="pal-details"><summary>${W.esc(g)}</summary>`;
+      for (const b of W.BLOCKS.filter((x) => x.group === g)) s += `<button class="pal-block" draggable="true" data-block="${b.id}" title="${W.esc(b.about)}">${W.esc(b.name)}</button>`;
+      s += '</details>';
+    }
+    const mine = myBlocks();
+    s += `<div class="pal-group">My blocks</div>`;
+    if (!mine.length) s += `<p class="pal-empty">Select part of a drawing, then Edit → Save selection as a block.</p>`;
+    mine.forEach((b, i) => { s += `<div class="pal-mine"><button class="pal-block" draggable="true" data-myblock="${i}" title="Click, then click the drawing, or drag it in">${W.esc(b.name)}</button><button class="pal-x" data-delblock="${i}" title="Delete this block">×</button></div>`; });
+    s += `<div class="pal-mine-tools"><button data-cmd="exportBlocks">Export</button><button data-cmd="importBlocks">Import</button></div>`;
+    $('#palette').innerHTML = `<button class="pal-starters" data-cmd="starters">Starter circuits</button>` + s;
+    $('#palette').querySelectorAll('.pal-item, .pal-block').forEach((el) => { el.draggable = true; });
   }
+
+  // ---------------- blocks ----------------
+  const MYBLOCKS = 'wamplame.myblocks';
+  function myBlocks() { try { return JSON.parse(localStorage.getItem(MYBLOCKS) || '[]'); } catch { return []; } }
+  function saveMyBlocks(list) {
+    try { localStorage.setItem(MYBLOCKS, JSON.stringify(list)); return true; }
+    catch { alert("Your blocks couldn't be saved in this browser (storage is blocked or full). Use Export to keep a copy."); return false; }
+  }
+  // a fragment is {name, parts, wires} with coordinates around (0,0)
+  function centered(parts, wires) {
+    const b = bounds(parts, wires) || [0, 0, 0, 0];
+    const cx = snap((b[0] + b[2]) / 2), cy = snap((b[1] + b[3]) / 2);
+    return {
+      parts: parts.map((p) => ({ type: p.type, name: p.name, x: p.x - cx, y: p.y - cy, rot: p.rot || 0, flip: !!p.flip, labelFlip: !!p.labelFlip, props: { ...p.props } })),
+      wires: wires.map((w) => ({ x1: w.x1 - cx, y1: w.y1 - cy, x2: w.x2 - cx, y2: w.y2 - cy })),
+    };
+  }
+  function builtinFrag(id) {
+    const b = W.BLOCKS.find((x) => x.id === id);
+    const d = W.makeDoc(b.name, '9V', b.parts, b.wires);
+    return { name: b.name, ...centered(d.parts, d.wires) };
+  }
+  function insertFrag(frag, x, y) {
+    checkpoint();
+    A.sel.clear();
+    for (const p of frag.parts) {
+      const d = W.PARTS[p.type];
+      if (!d) continue;
+      const np = { ...p, id: newId('p'), x: p.x + x, y: p.y + y, props: { ...defaultProps(p.type), ...p.props } };
+      np.name = d.noName ? p.name || d.prefix : nextName(d.prefix);
+      A.doc.parts.push(np); A.sel.add(np.id);
+    }
+    for (const w of frag.wires) {
+      const nw = { id: newId('w'), x1: w.x1 + x, y1: w.y1 + y, x2: w.x2 + x, y2: w.y2 + y };
+      A.doc.wires.push(nw); A.sel.add(nw.id);
+    }
+    changed();
+    status(`Added "${frag.name}". It's selected, so you can drag it into place.`);
+  }
+  function saveSelectionAsBlock() {
+    const ps = selParts();
+    if (!ps.length) { alert('Select the parts you want in the block first (drag a box around them).'); return; }
+    const pinPts = new Set(ps.flatMap((p) => W.pinsOf(p).map((q) => key(q.x, q.y))));
+    const ws = A.doc.wires.filter((w) => A.sel.has(w.id) || (pinPts.has(key(w.x1, w.y1)) && pinPts.has(key(w.x2, w.y2))));
+    const frag = centered(ps, ws);
+    modal(`<h3>Save as a block</h3><p class="muted small">${ps.length} parts and ${ws.length} wires. The block appears under My blocks on the left, ready for any circuit.</p>
+      <label class="field"><span>Name</span><input id="block-name" value="My block ${myBlocks().length + 1}" spellcheck="false"></label>
+      <div class="row-btns"><button id="block-save" class="go">Save block</button><button data-cmd="closeModal">Cancel</button></div>`);
+    const input = $('#block-name');
+    input.focus(); input.select();
+    const save = () => {
+      const name = input.value.trim();
+      if (!name) { input.focus(); return; }
+      const list = myBlocks();
+      list.push({ name, ...frag });
+      if (saveMyBlocks(list)) { renderPalette(); status(`Saved "${name}" to My blocks.`); }
+      $('#modal').hidden = true;
+    };
+    $('#block-save').addEventListener('click', save);
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); });
+  }
+  function startBlock(frag) { setMode('block', { frag }); }
   function defaultProps(type) {
     const o = {};
     for (const pr of W.PARTS[type].props) o[pr.k] = pr.def;
@@ -357,6 +438,7 @@
     A.wire = null;
     svg.dataset.mode = m;
     document.querySelectorAll('.pal-item').forEach((b) => b.classList.toggle('on', (m === 'wire' && b.dataset.place === 'wire') || (m === 'place' && placing && b.dataset.place === placing.type)));
+    document.querySelectorAll('.pal-block').forEach((b) => b.classList.toggle('on', m === 'block' && placing && placing.src === (b.dataset.block || 'mine' + b.dataset.myblock)));
     renderOverlay();
   }
 
@@ -402,6 +484,7 @@
   function selParts() { return A.doc.parts.filter((p) => A.sel.has(p.id)); }
   function rotateSel() {
     if (A.mode === 'place') { A.placing.rot = ((A.placing.rot || 0) + 1) % 4; renderOverlay(); return; }
+    if (A.mode === 'block') return;
     const ps = selParts();
     if (!ps.length) return;
     checkpoint();
@@ -489,6 +572,7 @@
       if (!e.shiftKey) setMode('select');
       return;
     }
+    if (A.mode === 'block') { const f = A.placing.frag; setMode('select'); insertFrag(f, sx, sy); return; }
     if (A.mode === 'wire') { wireClick(sx, sy, e.detail >= 2); return; }
 
     // select mode
@@ -705,7 +789,7 @@
       return;
     }
     if (ps.length + ws.length > 1) {
-      box.innerHTML = `<h3>${ps.length + ws.length} items selected</h3><div class="row-btns"><button data-cmd="rotate">Rotate</button><button data-cmd="copy">Copy</button><button data-cmd="delete" class="danger">Delete</button></div>`;
+      box.innerHTML = `<h3>${ps.length + ws.length} items selected</h3><div class="row-btns"><button data-cmd="rotate">Rotate</button><button data-cmd="copy">Copy</button><button data-cmd="saveBlock">Save as block</button><button data-cmd="delete" class="danger">Delete</button></div>`;
       return;
     }
     // nothing selected: circuit summary + knobs
@@ -930,10 +1014,37 @@
     snapWave: () => { if (A.wave) { A.snapsW.push({ ...A.wave, label: snapLabel(A.snapsW) }); drawPlots(); } },
     clearWave: () => { A.snapsW = []; drawPlots(); },
     togglePlots: () => { $('#plots').hidden = !$('#plots').hidden; drawPlots(); },
+    saveBlock: saveSelectionAsBlock,
+    starters: () => {
+      modal(`<h3>Starter circuits</h3><p class="muted small">Ready-made pedals to open, play with and hear. Your current circuit is replaced (Ctrl Z brings it back).</p><div class="cards">` +
+        W.STARTERS.map((x, i) => `<button class="card" data-example="${i}"><b>${W.esc(x.name)}</b><span>${W.esc(x.about)}</span></button>`).join('') + '</div>');
+      $('#modal .modal-box').classList.add('wide');
+    },
+    exportBlocks: () => {
+      const list = myBlocks();
+      if (!list.length) { alert('You have no blocks to export yet.'); return; }
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([JSON.stringify({ wamplameBlocks: 1, blocks: list }, null, 1)], { type: 'application/json' }));
+      a.download = 'My blocks.wamp-blocks.json'; a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    },
+    importBlocks: () => $('#blocks-in').click(),
   };
   document.addEventListener('click', (e) => {
     const b = e.target.closest('[data-cmd]');
-    if (b) { CMD[b.dataset.cmd](); document.querySelectorAll('.menu.open').forEach((m) => m.classList.remove('open')); return; }
+    if (b) { document.querySelectorAll('.menu.open').forEach((m) => m.classList.remove('open')); CMD[b.dataset.cmd](); return; }
+    const del = e.target.closest('[data-delblock]');
+    if (del) {
+      const list = myBlocks(), i = +del.dataset.delblock;
+      if (confirm(`Delete the block "${list[i].name}"?`)) { list.splice(i, 1); saveMyBlocks(list); renderPalette(); }
+      return;
+    }
+    const bl = e.target.closest('[data-block], [data-myblock]');
+    if (bl) {
+      const frag = bl.dataset.block ? builtinFrag(bl.dataset.block) : myBlocks()[+bl.dataset.myblock];
+      if (frag) setMode('block', { frag, src: bl.dataset.block || 'mine' + bl.dataset.myblock });
+      return;
+    }
     const pl = e.target.closest('[data-place]');
     if (pl) {
       const t = pl.dataset.place;
@@ -990,15 +1101,57 @@
   $('#circuit-name').addEventListener('change', (e) => { checkpoint(); A.doc.name = e.target.value.trim() || 'Untitled circuit'; changed({ noRun: true }); });
   $('#run').addEventListener('click', run);
   $('#examples').innerHTML = W.EXAMPLES.map((x, i) => `<button data-example="${i}" title="${W.esc(x.about)}">${W.esc(x.name)}</button>`).join('');
-  $('#examples').addEventListener('click', (e) => {
+  document.addEventListener('click', (e) => {
     const b = e.target.closest('[data-example]');
     if (!b) return;
-    if (A.doc.parts.length && !confirm('Open the example? Your current circuit is replaced (it can be undone with Ctrl Z).')) return;
+    $('#modal').hidden = true;
+    document.querySelectorAll('.menu.open').forEach((m) => m.classList.remove('open'));
     checkpoint();
     loadDoc(W.EXAMPLES[+b.dataset.example].doc(), { keepUndo: true });
     run();
   });
   window.addEventListener('resize', applyView);
+
+  // drag and drop from the palette
+  let dropped = false;
+  $('#palette').addEventListener('dragstart', (e) => {
+    const el = e.target.closest('[data-place], [data-block], [data-myblock]');
+    if (!el) return;
+    dropped = false;
+    e.dataTransfer.setData('text/plain', 'wamplame');
+    e.dataTransfer.effectAllowed = 'copy';
+    if (el.dataset.place === 'wire') { e.preventDefault(); setMode('wire'); return; }
+    if (el.dataset.place) setMode('place', { type: el.dataset.place, rot: 0, flip: false });
+    else { const frag = el.dataset.block ? builtinFrag(el.dataset.block) : myBlocks()[+el.dataset.myblock]; setMode('block', { frag, src: el.dataset.block || 'mine' + el.dataset.myblock }); }
+  });
+  $('#palette').addEventListener('dragend', () => { if (!dropped && (A.mode === 'place' || A.mode === 'block')) setMode('select'); });
+  svg.addEventListener('dragover', (e) => {
+    if (A.mode !== 'place' && A.mode !== 'block') return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+    const [wx, wy] = toWorld(e);
+    A.cursor = [snap(wx), snap(wy)];
+    renderOverlay();
+  });
+  svg.addEventListener('drop', (e) => {
+    if (A.mode !== 'place' && A.mode !== 'block') return;
+    e.preventDefault();
+    dropped = true;
+    const [wx, wy] = toWorld(e), x = snap(wx), y = snap(wy);
+    const pl = A.placing, mode = A.mode;
+    setMode('select');
+    if (mode === 'place') placePart(pl.type, x, y, pl.rot, pl.flip); else insertFrag(pl.frag, x, y);
+  });
+  $('#blocks-in').addEventListener('change', async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    try {
+      const data = JSON.parse(await f.text());
+      const add = (data.blocks || []).filter((b) => b && b.name && Array.isArray(b.parts) && Array.isArray(b.wires) && b.parts.every((p) => W.PARTS[p.type]));
+      if (!add.length) throw new Error('no blocks found in it');
+      if (saveMyBlocks([...myBlocks(), ...add])) { renderPalette(); status(`Imported ${add.length} block${add.length > 1 ? 's' : ''}.`); }
+    } catch (err) { alert("That file couldn't be imported: " + err.message); }
+    e.target.value = '';
+  });
 
   // ---------------- engine ----------------
   W.engineLoaded = async () => {

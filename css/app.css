@@ -57,6 +57,24 @@ main { display: grid; grid-template-columns: 190px 1fr 300px; min-height: 0; }
 .pal-item:hover { background: var(--panel2); }
 .pal-item.on { border-color: var(--accent); background: var(--panel2); }
 .pal-icon { width: 44px; height: 24px; }
+.pal-starters { width: 100%; margin: 4px 0 2px; background: var(--accent); color: var(--accent-ink); border: 0; border-radius: 6px; padding: 6px; font-weight: 700; }
+.pal-details summary { cursor: pointer; padding: 4px 6px; border-radius: 5px; color: var(--ink); }
+.pal-details summary:hover { background: var(--panel2); }
+.pal-block { display: block; width: 100%; background: none; border: 1px solid transparent; border-radius: 6px; padding: 4px 8px 4px 18px; text-align: left; color: var(--ink); }
+.pal-block:hover { background: var(--panel2); }
+.pal-block.on { border-color: var(--accent); background: var(--panel2); }
+.pal-mine { display: flex; align-items: center; }
+.pal-mine .pal-block { padding-left: 8px; }
+.pal-x { background: none; border: 0; color: var(--muted); font-size: 16px; padding: 0 6px; }
+.pal-x:hover { color: var(--err); }
+.pal-empty { color: var(--muted); font-size: 12px; margin: 2px 6px 6px; }
+.pal-mine-tools { display: flex; gap: 4px; padding: 4px 6px 12px; }
+.pal-mine-tools button { flex: 1; background: var(--panel2); border: 1px solid var(--line); border-radius: 5px; padding: 2px 6px; font-size: 12px; }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+.card { display: flex; flex-direction: column; gap: 6px; text-align: left; background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
+.card:hover { border-color: var(--accent); }
+.card span { color: var(--muted); font-size: 12px; }
+.menu-sub button { padding-left: 22px; color: var(--muted); }
 .pal-icon .sym, .pal-icon .wl { stroke-width: 2.2; }
 .side { background: var(--panel); border-left: 1px solid var(--line); overflow-y: auto; display: flex; flex-direction: column; }
 .issues { padding: 8px; display: flex; flex-direction: column; gap: 6px; border-bottom: 1px solid var(--line); }

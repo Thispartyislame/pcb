@@ -22,7 +22,12 @@ Your circuit is saved in the browser automatically; use **File → Save file** t
   of audio; "Best" quality is slower.
 - **Tools → Circuit calculators** (`C`): dividers, filters, op-amp gain, transistor and JFET bias,
   LED resistor and more. Results can be applied to the selected part.
-- **File → Examples** has a transistor booster and an op-amp drive to try.
+- **Starter circuits** (top of the left panel): a TS-style overdrive, a two-transistor fuzz, a JFET
+  booster and a transistor booster.
+- **Circuit blocks** (left panel): finished stages such as buffers, gain stages, clipping and tone
+  controls. Click one then click the drawing, or drag it in. Select part of your own drawing and
+  use **Edit → Save selection as a block** to keep it under **My blocks**, which you can export
+  and import.
 - Press `?` for all keyboard shortcuts.
 
 ## How it works
@@ -37,7 +42,8 @@ the BSD-licensed ngspice).
 | `js/parts.js` | Part library: pins, symbols, properties, SPICE models and netlist output |
 | `js/circuit.js` | Connectivity, netlist building, pre-run and post-run plain-English checks |
 | `js/sim.js` | Runs the ngspice engine |
-| `js/examples.js` | Example circuits |
+| `js/examples.js` | Starter circuits |
+| `js/blocks.js` | Circuit blocks (with their intended connections for checking) |
 | `js/plots.js` | Frequency-response and waveform graphs |
 | `js/calculators.js` | Circuit calculators |
 | `js/audio.js` | Guitar clips, rendering audio through the circuit, amps, playback, WAV |
