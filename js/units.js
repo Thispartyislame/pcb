@@ -32,7 +32,7 @@
       if (a >= f * 0.9995) {
         let v = n / f;
         let t = Math.abs(v) >= 100 ? v.toFixed(0) : Math.abs(v) >= 10 ? v.toFixed(1) : v.toFixed(2);
-        t = t.replace(/\.?0+$/, '');
+        if (t.includes('.')) t = t.replace(/\.?0+$/, '');
         return t + p + unit;
       }
     }

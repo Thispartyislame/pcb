@@ -9,7 +9,9 @@ Global namespace `W`. ngspice via `vendor/eecircuit-engine.umd.js` (patched, see
 
 ## Roadmap
 1. DONE: editor, parts, Run, plain-English warnings, DC voltages on the drawing.
-2. Frequency response + waveform plots (.ac / .tran), live knobs, circuit calculators.
+2. DONE: frequency response (.ac, small-signal) and test-note waveform (.tran) with snapshots,
+   live knobs re-run everything, 17 circuit calculators (Tools menu, `C`), results can be applied
+   to the selected part.
 3. Guitar audio through the circuit (transient render of a clip, play, download WAV), then NAM
    amp models (.nam).
 4. Starter circuits (incl. a TS-style drive), circuit blocks, My Blocks (save selection as block).

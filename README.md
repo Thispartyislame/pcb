@@ -13,6 +13,11 @@ Your circuit is saved in the browser automatically; use **File → Save file** t
 - Drag from the end of a pin to draw a wire (or press `W`).
 - Values: `4k7` = 4.7 kΩ, `100n` = 100 nF, `2M2` = 2.2 MΩ, `M` = mega, `m` = milli.
 - Press **Run** (or `Ctrl Enter`). With **Live** ticked it re-runs after every change.
+- The graphs under the drawing show the **frequency response** and the **waveform** of a test
+  note at the output (set the note and level on the Guitar input). **Snapshot** keeps a curve to
+  compare against; click a graph to enlarge it. Knob changes update everything live.
+- **Tools → Circuit calculators** (`C`): dividers, filters, op-amp gain, transistor and JFET bias,
+  LED resistor and more. Results can be applied to the selected part.
 - **File → Examples** has a transistor booster and an op-amp drive to try.
 - Press `?` for all keyboard shortcuts.
 
@@ -29,6 +34,8 @@ the BSD-licensed ngspice).
 | `js/circuit.js` | Connectivity, netlist building, pre-run and post-run plain-English checks |
 | `js/sim.js` | Runs the ngspice engine |
 | `js/examples.js` | Example circuits |
+| `js/plots.js` | Frequency-response and waveform graphs |
+| `js/calculators.js` | Circuit calculators |
 | `js/app.js` | Editor, panels, menus, keyboard |
 
 Device models are approximate (pedal-level accuracy). The op-amp is a behavioural model with

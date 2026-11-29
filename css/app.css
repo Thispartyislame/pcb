@@ -91,7 +91,31 @@ main { display: grid; grid-template-columns: 190px 1fr 300px; min-height: 0; }
 .tips li { margin-bottom: 5px; }
 
 /* canvas */
-.canvas-wrap { position: relative; min-width: 0; overflow: hidden; }
+.center { display: grid; grid-template-rows: 1fr auto; min-width: 0; min-height: 0; }
+.canvas-wrap { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
+.plots { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--line); border-top: 1px solid var(--line); height: 230px; }
+.plots[hidden] { display: none; }
+.plot { background: var(--panel); display: grid; grid-template-rows: auto 1fr; min-width: 0; }
+.plot-head { display: flex; align-items: center; gap: 6px; padding: 4px 8px; font-size: 12px; flex-wrap: wrap; }
+.plot-head .spacer { flex: 1; }
+.plot-head button, .plot-head select { background: var(--panel2); border: 1px solid var(--line); border-radius: 5px; padding: 2px 7px; font-size: 12px; }
+.plot-read { color: var(--muted); font-variant-numeric: tabular-nums; }
+.chk { display: flex; align-items: center; gap: 3px; color: var(--muted); }
+.plot { grid-template-rows: auto minmax(0, 1fr); }
+.cv { position: relative; min-height: 0; }
+.cv canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: zoom-in; }
+.big-plot { width: 100%; height: 60vh; display: block; }
+.modal-box.wide { width: min(1100px, calc(100vw - 32px)); }
+.calc-wrap { display: grid; grid-template-columns: 220px 1fr; gap: 16px; min-height: 380px; }
+.calc-list { display: flex; flex-direction: column; gap: 1px; border-right: 1px solid var(--line); padding-right: 10px; max-height: 65vh; overflow-y: auto; }
+.calc-list button { background: none; border: 0; text-align: left; padding: 5px 8px; border-radius: 5px; }
+.calc-list button:hover { background: var(--panel2); }
+.calc-list button.on { background: var(--panel2); color: var(--accent); font-weight: 600; }
+.calc-body h3 { margin: 0 0 4px; }
+.calc-body .field { grid-template-columns: 1fr 140px; align-items: center; }
+.calc-res { margin-top: 12px; }
+.calc-res td:last-child { font-weight: 600; }
+.calc-res .apply { margin-left: 8px; background: var(--panel2); border: 1px solid var(--line); border-radius: 5px; padding: 1px 7px; font-size: 11px; font-weight: 400; }
 #canvas { width: 100%; height: 100%; display: block; outline: none; background: var(--bg); touch-action: none; }
 #canvas[data-mode="wire"], #canvas[data-mode="place"] { cursor: crosshair; }
 .grid-dot { fill: var(--grid); }
@@ -142,6 +166,9 @@ main { display: grid; grid-template-columns: 190px 1fr 300px; min-height: 0; }
 .netlist { background: var(--panel2); padding: 10px; border-radius: 6px; font: 11.5px/1.45 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; word-break: break-all; }
 
 @media (max-width: 900px) {
+  .plots { grid-template-columns: 1fr; height: 360px; }
+  .calc-wrap { grid-template-columns: 1fr; }
+  .calc-list { border-right: 0; max-height: 160px; }
   main { grid-template-columns: 150px 1fr; }
   .side { display: none; }
   .menus { display: none; }

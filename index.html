@@ -41,12 +41,18 @@
           <button data-cmd="labelSide">Move writing to the other side <kbd>F</kbd></button>
         </div>
       </div>
+      <div class="menu"><button class="menu-btn">Tools</button>
+        <div class="menu-list">
+          <button data-cmd="calcs">Circuit calculators <kbd>C</kbd></button>
+        </div>
+      </div>
       <div class="menu"><button class="menu-btn">View</button>
         <div class="menu-list">
           <button data-cmd="fit">Zoom to fit <kbd>Space</kbd></button>
           <button data-cmd="toggleVolts">Show / hide voltages</button>
           <button data-cmd="toggleGrid">Show / hide grid</button>
           <button data-cmd="theme">Light / dark</button>
+          <button data-cmd="togglePlots">Show / hide graphs</button>
           <button data-cmd="help">Keyboard shortcuts <kbd>?</kbd></button>
         </div>
       </div>
@@ -62,6 +68,7 @@
 
   <main>
     <aside id="palette" class="palette"></aside>
+    <div class="center">
     <section class="canvas-wrap" id="canvas-wrap">
       <svg id="canvas" tabindex="0">
         <defs>
@@ -87,6 +94,32 @@
       </div>
       <div id="hint" class="hint"></div>
     </section>
+    <section class="plots" id="plots">
+      <div class="plot">
+        <div class="plot-head">
+          <b>Frequency response</b>
+          <span class="plot-read" id="freq-read"></span>
+          <span class="spacer"></span>
+          <select id="freq-scale" title="Vertical scale">
+            <option value="auto">Scale: auto</option><option value="20">Close (20 dB)</option><option value="40">Normal (40 dB)</option><option value="80">Wide (80 dB)</option>
+          </select>
+          <label class="chk"><input type="checkbox" id="freq-center"> Center 0 dB</label>
+          <button data-cmd="snapFreq">Snapshot</button><button data-cmd="clearFreq">Clear</button>
+        </div>
+        <div class="cv"><canvas id="freq" title="Click to enlarge"></canvas></div>
+      </div>
+      <div class="plot">
+        <div class="plot-head">
+          <b>Waveform</b>
+          <span class="plot-read" id="wave-read"></span>
+          <span class="spacer"></span>
+          <label class="chk"><input type="checkbox" id="wave-input"> Show input</label>
+          <button data-cmd="snapWave">Snapshot</button><button data-cmd="clearWave">Clear</button>
+        </div>
+        <div class="cv"><canvas id="wave" title="Click to enlarge"></canvas></div>
+      </div>
+    </section>
+    </div>
     <aside class="side">
       <div id="issues" class="issues"></div>
       <div id="props" class="props"></div>
@@ -102,6 +135,8 @@
   <script src="js/circuit.js"></script>
   <script src="js/sim.js"></script>
   <script src="js/examples.js"></script>
+  <script src="js/plots.js"></script>
+  <script src="js/calculators.js"></script>
   <script src="js/app.js"></script>
   <script src="vendor/eecircuit-engine.umd.js" async onload="W.engineLoaded()" onerror="W.engineFailed()"></script>
 </body>

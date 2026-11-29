@@ -95,6 +95,32 @@
           issues.push(...results.issues);
         }
       }
+      // graphs: frequency response (.ac) and the test-note waveform (.tran)
+      let freq = null, wave = null, plotMsg = null;
+      if (results) {
+        const ctx = built.ctx;
+        if (!ctx.inputNet || !ctx.outputNet) plotMsg = 'Add a Guitar input and an Output to see the graphs.';
+        else {
+          const ac = W.build(A.doc, '.ac dec 40 10 20000');
+          const r1 = await W.sim.run(ac.netlist);
+          const vec = (r, n) => { const d = r.data.find((x) => x.name.toLowerCase() === n.toLowerCase()); return d ? Array.from(d.values) : null; };
+          if (r1.result) {
+            const f = vec(r1.result, 'frequency').map((x) => (typeof x === 'object' ? x.real : x));
+            const vo = vec(r1.result, `v(${ctx.outputNet})`), vi = vec(r1.result, `v(${ctx.inputNet})`);
+            if (vo && vi) freq = { f, db: vo.map((o, i) => 20 * Math.log10(Math.max(1e-12, Math.hypot(o.real, o.img)) / Math.max(1e-12, Math.hypot(vi[i].real, vi[i].img)))) };
+          }
+          const inP = A.doc.parts.find((p) => p.type === 'input');
+          const f0 = W.parseValue(inP.props.freq) > 0 ? W.parseValue(inP.props.freq) : 220;
+          const per = 1 / f0, step = per / 250, t0 = 8 * per, t1 = t0 + 3 * per;
+          const tr = W.build(A.doc, `.tran ${W.spiceNum(step)} ${W.spiceNum(t1)} ${W.spiceNum(t0)} ${W.spiceNum(step)}`);
+          const r2 = await W.sim.run(tr.netlist);
+          if (r2.result) {
+            const t = vec(r2.result, 'time'), out = vec(r2.result, `v(${ctx.outputNet})`), inp = vec(r2.result, `v(${ctx.inputNet})`);
+            if (t && out && inp) wave = { t, out, inp, f0 };
+          } else plotMsg = 'The waveform could not be simulated. ' + W.explainSimError(r2.errors, tr).text;
+        }
+      }
+      A.freq = freq; A.wave = wave; A.plotMsg = plotMsg;
       A.results = results;
       A.issues = issues;
       A.stale = false;
@@ -106,7 +132,7 @@
     }
     btn.classList.remove('busy');
     running = false;
-    renderIssues(); render(); renderProps();
+    renderIssues(); render(); renderProps(); drawPlots();
     if (rerun) { rerun = false; run(); }
   }
 
@@ -749,6 +775,80 @@
 
   function status(t) { $('#status-msg').textContent = t; }
 
+  // ---------------- graphs ----------------
+  A.snapsF = []; A.snapsW = []; A.freqHover = null;
+  const freqOpts = () => ({ scale: $('#freq-scale').value, center0: $('#freq-center').checked, msg: A.plotMsg });
+  const waveOpts = () => ({ showInput: $('#wave-input').checked, msg: A.plotMsg });
+  function drawPlots() {
+    if ($('#plots').hidden) return;
+    W.drawFreq($('#freq'), A.freq, A.snapsF, freqOpts(), A.freqHover);
+    W.drawWave($('#wave'), A.wave, A.snapsW, waveOpts());
+    const fr = $('#freq-read'), wr = $('#wave-read');
+    if (A.freq) {
+      let mi = 0; A.freq.db.forEach((d, i) => { if (d > A.freq.db[mi]) mi = i; });
+      const at = (hz) => { let i = A.freq.f.findIndex((f) => f >= hz); return A.freq.db[i < 0 ? A.freq.db.length - 1 : i]; };
+      fr.textContent = `peak ${A.freq.db[mi] >= 0 ? '+' : ''}${A.freq.db[mi].toFixed(1)} dB at ${W.formatValue(A.freq.f[mi], 'Hz')} · 1 kHz ${at(1000).toFixed(1)} dB`;
+    } else fr.textContent = '';
+    if (A.wave) {
+      const pp = (a) => Math.max(...a) - Math.min(...a);
+      const o = pp(A.wave.out), i = pp(A.wave.inp);
+      wr.textContent = `${W.formatValue(A.wave.f0, 'Hz')} note · out ${W.formatVolts(o)} p-p · ${(20 * Math.log10(o / Math.max(i, 1e-9))).toFixed(1)} dB vs input`;
+    } else wr.textContent = '';
+  }
+  W.drawPlots = drawPlots;
+  function snapLabel(list) { return `Snapshot ${list.length + 1}`; }
+  function enlarge(which) {
+    modal(`<h3>${which === 'freq' ? 'Frequency response' : 'Waveform'}</h3><canvas class="big-plot" id="big-plot"></canvas>`);
+    $('#modal .modal-box').classList.add('wide');
+    const c = $('#big-plot');
+    const draw = (hx) => which === 'freq' ? W.drawFreq(c, A.freq, A.snapsF, freqOpts(), hx) : W.drawWave(c, A.wave, A.snapsW, waveOpts());
+    requestAnimationFrame(() => draw(null));
+    if (which === 'freq') c.addEventListener('mousemove', (e) => draw(e.offsetX));
+  }
+  $('#freq').addEventListener('click', () => A.freq && enlarge('freq'));
+  $('#wave').addEventListener('click', () => A.wave && enlarge('wave'));
+  $('#freq').addEventListener('mousemove', (e) => { A.freqHover = e.offsetX; W.drawFreq($('#freq'), A.freq, A.snapsF, freqOpts(), A.freqHover); });
+  $('#freq').addEventListener('mouseleave', () => { A.freqHover = null; drawPlots(); });
+  ['#freq-scale', '#freq-center', '#wave-input'].forEach((s) => $(s).addEventListener('change', drawPlots));
+  new ResizeObserver(() => drawPlots()).observe($('#plots'));
+
+  // ---------------- calculators ----------------
+  A.calcVals = {}; A.calcId = 'divider';
+  function openCalcs() {
+    modal(`<h3>Circuit calculators</h3><div class="calc-wrap"><div class="calc-list">${W.CALCS.map((c) => `<button data-calc="${c.id}">${W.esc(c.name)}</button>`).join('')}</div><div class="calc-body" id="calc-body"></div></div>`);
+    $('#modal .modal-box').classList.add('wide');
+    $('.calc-list').addEventListener('click', (e) => { const b = e.target.closest('[data-calc]'); if (b) { A.calcId = b.dataset.calc; showCalc(); } });
+    showCalc();
+  }
+  function showCalc() {
+    const c = W.CALCS.find((x) => x.id === A.calcId);
+    document.querySelectorAll('[data-calc]').forEach((b) => b.classList.toggle('on', b.dataset.calc === c.id));
+    const raw = (A.calcVals[c.id] = A.calcVals[c.id] || Object.fromEntries(c.inputs.map(([k, , d]) => [k, d])));
+    $('#calc-body').innerHTML = `<h3>${W.esc(c.name)}</h3><p class="muted small">${W.esc(c.blurb)}</p>` +
+      c.inputs.map(([k, label, , unit]) => field(label + (unit && unit !== '×' ? ` (${unit})` : ''), `<input data-ck="${k}" value="${W.esc(raw[k])}" spellcheck="false">`)).join('') +
+      '<table class="meas calc-res" id="calc-res"></table>';
+    const compute = () => {
+      const v = W.calcValues(c, raw);
+      let rows;
+      try { rows = c.run(v); } catch { rows = []; }
+      const target = selParts().find((p) => ['resistor', 'capacitor', 'pot', 'inductor'].includes(p.type));
+      $('#calc-res').innerHTML = rows.map((r, i) => {
+        const can = target && r.kind && isFinite(r.v) && r.v > 0 && ((r.kind === 'resistor' && ['resistor', 'pot'].includes(target.type)) || (r.kind === 'capacitor' && target.type === 'capacitor'));
+        return `<tr><td>${W.esc(r.label)}${r.note ? `<br><span class="muted small">${W.esc(r.note)}</span>` : ''}</td><td>${W.esc(W.calcFormat(r))}${can ? `<button class="apply" data-apply="${i}">Use for ${W.esc(target.name)}</button>` : ''}</td></tr>`;
+      }).join('');
+      $('#calc-res').querySelectorAll('[data-apply]').forEach((b) => b.addEventListener('click', () => {
+        const r = rows[+b.dataset.apply];
+        checkpoint();
+        target.props.value = W.formatValue(r.v).replace('µ', 'u');
+        changed();
+        status(`${target.name} set to ${target.props.value}`);
+        compute();
+      }));
+    };
+    $('#calc-body').querySelectorAll('[data-ck]').forEach((el) => el.addEventListener('input', () => { raw[el.dataset.ck] = el.value; compute(); }));
+    compute();
+  }
+
   // ---------------- files ----------------
   function loadDoc(doc, opts = {}) {
     A.doc = Object.assign(blankDoc(), doc);
@@ -782,7 +882,7 @@
     e.target.value = '';
   });
 
-  function modal(html) { $('#modal-body').innerHTML = html; $('#modal').hidden = false; }
+  function modal(html) { $('#modal .modal-box').classList.remove('wide'); $('#modal-body').innerHTML = html; $('#modal').hidden = false; }
 
   // ---------------- commands ----------------
   const CMD = {
@@ -812,16 +912,23 @@
       const cur = document.documentElement.dataset.theme || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
       document.documentElement.dataset.theme = cur === 'light' ? 'dark' : 'light';
       try { localStorage.setItem('wamplame.theme', document.documentElement.dataset.theme); } catch {}
+      drawPlots();
     },
     help: () => modal(`<h3>Keyboard shortcuts</h3><table class="meas keys">
       <tr><td>W</td><td>Draw wires</td></tr><tr><td>R</td><td>Rotate</td></tr><tr><td>H / V</td><td>Flip left-right / top-bottom</td></tr>
       <tr><td>F</td><td>Move a part's writing to the other side</td></tr><tr><td>Delete</td><td>Delete selection</td></tr>
       <tr><td>Ctrl Z / Ctrl Shift Z</td><td>Undo / redo</td></tr><tr><td>Ctrl C / X / V</td><td>Copy / cut / paste</td></tr>
-      <tr><td>Ctrl A</td><td>Select everything</td></tr><tr><td>Ctrl Enter</td><td>Run</td></tr><tr><td>Space</td><td>Zoom to fit</td></tr>
+      <tr><td>Ctrl A</td><td>Select everything</td></tr><tr><td>C</td><td>Circuit calculators</td></tr><tr><td>Ctrl Enter</td><td>Run</td></tr><tr><td>Space</td><td>Zoom to fit</td></tr>
       <tr><td>Mouse wheel</td><td>Zoom</td></tr><tr><td>Right or middle drag, or hold Space and drag</td><td>Pan</td></tr>
       <tr><td>Shift + click</td><td>Add to selection; keep placing the same part</td></tr><tr><td>Esc</td><td>Stop placing / drawing</td></tr></table>`),
     closeModal: () => ($('#modal').hidden = true),
     run,
+    calcs: openCalcs,
+    snapFreq: () => { if (A.freq) { A.snapsF.push({ ...A.freq, label: snapLabel(A.snapsF) }); drawPlots(); } },
+    clearFreq: () => { A.snapsF = []; drawPlots(); },
+    snapWave: () => { if (A.wave) { A.snapsW.push({ ...A.wave, label: snapLabel(A.snapsW) }); drawPlots(); } },
+    clearWave: () => { A.snapsW = []; drawPlots(); },
+    togglePlots: () => { $('#plots').hidden = !$('#plots').hidden; drawPlots(); },
   };
   document.addEventListener('click', (e) => {
     const b = e.target.closest('[data-cmd]');
@@ -863,6 +970,7 @@
     else if (k === 'v') flipSel(true);
     else if (k === 'f') labelSide();
     else if (k === '?') CMD.help();
+    else if (k === 'c') openCalcs();
     else if (e.code === 'Space') { e.preventDefault(); if (!A.spaceDown) { A.spaceDown = true; A.spaceUsed = false; } }
   });
   document.addEventListener('keyup', (e) => {
