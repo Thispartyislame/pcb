@@ -54,6 +54,7 @@
   function changed(opts = {}) {
     A.stale = true;
     precheck();
+    if (W.tutorialOnChange) W.tutorialOnChange();
     render();
     renderProps();
     clearTimeout(saveT);
@@ -232,6 +233,7 @@
       `<line class="whit" x1="${w.x1}" y1="${w.y1}" x2="${w.x2}" y2="${w.y2}"/>` +
       `<line class="wl" x1="${w.x1}" y1="${w.y1}" x2="${w.x2}" y2="${w.y2}"/></g>`).join('');
     $('#l-parts').innerHTML = doc.parts.map((p) => partSvg(p)).join('');
+    $('#l-ghost').innerHTML = W.tutorialGhostSvg ? W.tutorialGhostSvg() : '';
 
     // junction dots and open pins
     const count = new Map();
@@ -447,6 +449,8 @@
 
   // ---------------- editing operations ----------------
   function placePart(type, x, y, rot = 0, flip = false) {
+    const snapTo = W.tutorialSnap && W.tutorialSnap(type, x, y);
+    if (snapTo) ({ x, y, rot, flip } = snapTo);
     checkpoint();
     const d = W.PARTS[type];
     const p = { id: newId('p'), type, name: nextName(d.prefix), x, y, rot, flip, labelFlip: false, props: defaultProps(type) };
@@ -721,6 +725,7 @@
   // ---------------- side panels ----------------
   function renderIssues() {
     const box = $('#issues');
+    if (W.tutorialBusy && W.tutorialBusy()) { box.innerHTML = '<div class="issue info"><span class="ic">ℹ</span><span>Still building: the checks here will make sense once the circuit is finished.</span></div>'; return; }
     const order = { error: 0, warn: 1, info: 2 };
     const list = A.issues.slice().sort((a, b) => order[a.level] - order[b.level]);
     const head = A.stale && A.hasRun ? '<div class="stale">Changed since the last run.</div>' : '';
@@ -1005,6 +1010,16 @@
   }
   A.modal = (html) => modal(html);
   A.status = (t) => status(t);
+  A.partSvg = (p, ghost) => partSvg(p, ghost);
+  A.redraw = () => { render(); renderProps(); };
+  A.fitTo = (parts, wires) => {
+    const b = bounds(parts, wires), r = svg.getBoundingClientRect();
+    if (!b) return;
+    const card = document.querySelector('#tut'), cw = card ? Math.min(400, card.offsetWidth + 20) : 0;
+    const w = r.width - cw, pad = 50, sc = Math.min(4, Math.max(0.4, Math.min((w - pad * 2) / Math.max(60, b[2] - b[0]), (r.height - pad * 2) / Math.max(60, b[3] - b[1]))));
+    A.view = { s: sc, tx: cw + w / 2 - ((b[0] + b[2]) / 2) * sc, ty: r.height / 2 - ((b[1] + b[3]) / 2) * sc };
+    applyView();
+  };
   // used by the pedal view: set a pot position (0..1) or a switch position
   A.setKnob = (id, val) => { const p = partById(id); if (!p) return; p.props.pos = val; knobChanged(); if (!A.sel.size) renderProps(); };
   A.runNow = () => run();

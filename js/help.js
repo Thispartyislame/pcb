@@ -62,6 +62,9 @@
     '#au-loop': 'Repeat playback.',
     '#au-wav': 'Save the rendered sound as a WAV file.',
     '#au-vol': 'Listening volume.',
+    '#au-guitar': 'Connect your guitar through an audio interface: check your level, record a take, or play live through this circuit.',
+    '#au-room': 'Add a little natural room sound, like hearing an amp in a real room.',
+    '#au-cab': 'Run the amp model through a speaker cabinet. Turn off if your amp model already includes one.',
     '#cmp-render': 'Simulate every circuit with the same guitar and amp.',
     '#cmp-match': 'Make every circuit equally loud so you compare tone, not volume.',
     '#cmp-play': 'Play all circuits in sync; switch between them with the buttons or keys 1–4.',
@@ -306,47 +309,178 @@
   }
   W.tutorialStepDoc = stepDoc;
 
-  const T = { tut: null, k: 0 };
+  // Tutorials run in two modes. "build": each step shows glowing outlines of the new parts
+  // and dashed guide wires; the learner places the parts (they snap onto the outlines and get
+  // the right values) and draws the wires; the step completes when the connections are right,
+  // whatever route the wires take. "show": each step simply adds its parts.
+  const T = { tut: null, k: -1, mode: 'build', target: null, prev: null, ghosts: [], gwires: [], claimed: new Set(), done: false };
+  const PART_NAMES = { resistor: 'resistor', capacitor: 'capacitor', pot: 'pot (knob)', diode: 'diode', npn: 'NPN transistor', pnp: 'PNP transistor', njf: 'JFET', nmos: 'MOSFET', opamp: 'op-amp', input: 'guitar input', output: 'output jack', ground: 'ground', rail: 'supply rail', tag: 'net tag', inductor: 'inductor', spdt: 'switch', spst: 'switch' };
+  const pinKey = (p) => W.pinsOf(p).map((q) => q.x + ',' + q.y).sort().join(';');
+
   function startTutorial(i) {
-    T.tut = W.TUTORIALS[i]; T.k = -1;
+    T.tut = W.TUTORIALS[i]; T.k = -1; T.ghosts = []; T.gwires = []; T.done = false;
     $('#modal').hidden = true;
+    const home = $('#home'); if (home) home.hidden = true;
     const empty = W.STARTERS[S(T.tut.starter)].doc();
     W.app.tutorialShow({ ...empty, parts: [], wires: [] }, []);
     showCard();
   }
   function gotoStep(k) {
     T.k = k;
-    if (k >= 0) { const { doc, added } = stepDoc(T.tut, k); W.app.tutorialShow(doc, added); }
-    showCard();
     const st = T.tut.steps[k];
-    if (st && st.action === 'run') W.app.runNow();
+    if (T.mode === 'show') {
+      T.ghosts = []; T.gwires = []; T.done = true;
+      const { doc, added } = stepDoc(T.tut, k); W.app.tutorialShow(doc, added);
+    } else {
+      T.target = stepDoc(T.tut, k).doc;
+      T.prev = k > 0 ? stepDoc(T.tut, k - 1).doc : { ...T.target, parts: [], wires: [] };
+      // start each step from the finished previous step, so a wrong turn can't carry over
+      if (k > 0 && !prevComplete()) W.app.tutorialShow(T.prev, []);
+      const names = new Set(st.parts);
+      T.ghosts = T.target.parts.filter((p) => names.has(p.name));
+      const had = new Set(T.prev.wires.map((w) => [w.x1, w.y1, w.x2, w.y2].join(',')));
+      T.gwires = T.target.wires.filter((w) => !had.has([w.x1, w.y1, w.x2, w.y2].join(',')));
+      T.claimed = new Set();
+      T.done = false;
+      T.placed = -1;
+      W.app.fitTo(T.target.parts, T.target.wires);
+      check();
+      W.app.redraw();
+    }
+    showCard();
+    if (st && st.action === 'run' && (T.mode === 'show' || T.done)) W.app.runNow();
+  }
+  function prevComplete() {
+    // does the drawing already contain every part of the previous steps, by name?
+    const have = new Set(W.app.doc.parts.map((p) => p.name));
+    return T.prev.parts.every((p) => have.has(p.name));
+  }
+  // compare the learner's connections with the target, for every part placed so far
+  function connectionsRight() {
+    const doc = W.app.doc, tc = W.connect(T.target), uc = W.connect(doc);
+    const byName = new Map(doc.parts.map((p) => [p.name, p]));
+    const t2u = new Map(), u2t = new Map();
+    for (const tp of T.target.parts) {
+      const up = byName.get(tp.name);
+      if (!up || up.type !== tp.type) return false;
+      for (const pin of W.PARTS[tp.type].pins) {
+        const tn = tc.pinNet.get(tp.id + ':' + pin.n), un = uc.pinNet.get(up.id + ':' + pin.n);
+        if (!tn || !un) return false;
+        // a lone pin in the target (not connected yet in this step) must be lone too
+        const tr = tn.pins.length > 1 || tn.ground || tn.rails.size || tn.tags.size ? tn.root : 'lone:' + tp.name + pin.n;
+        const ur = un.pins.length > 1 || un.ground || un.rails.size || un.tags.size ? un.root : 'lone:' + tp.name + pin.n;
+        if ((t2u.has(tr) && t2u.get(tr) !== ur) || (u2t.has(ur) && u2t.get(ur) !== tr)) return false;
+        t2u.set(tr, ur); u2t.set(ur, tr);
+      }
+    }
+    return true;
+  }
+  // called after every edit while a build-mode step is open
+  function check() {
+    if (!T.tut || T.mode !== 'build' || T.k < 0 || T.k >= T.tut.steps.length) return;
+    const doc = W.app.doc;
+    let renamed = false;
+    for (const g of T.ghosts) {
+      const same = doc.parts.find((p) => p.name === g.name && p.type === g.type && pinKey(p) === pinKey(g));
+      if (same) {
+        // right place: make sure it also has the lesson's value
+        if (JSON.stringify(same.props) !== JSON.stringify(g.props)) { same.props = JSON.parse(JSON.stringify(g.props)); renamed = true; }
+        continue;
+      }
+      const key = pinKey(g);
+      const p = doc.parts.find((q) => q.type === g.type && !T.claimed.has(q.id) && pinKey(q) === key && !T.ghosts.some((o) => o !== g && o.name === q.name));
+      if (p) { p.name = g.name; p.props = JSON.parse(JSON.stringify(g.props)); T.claimed.add(p.id); renamed = true; }
+    }
+    const placed = T.ghosts.filter((g) => doc.parts.some((p) => p.name === g.name && p.type === g.type));
+    const wasDone = T.done, wasPlaced = T.placed;
+    T.placed = placed.length;
+    T.done = placed.length === T.ghosts.length && connectionsRight();
+    if (renamed) W.app.redraw();
+    if (T.done !== wasDone || renamed || T.placed !== wasPlaced) showCard();
+    if (T.done && !wasDone) { const st = T.tut.steps[T.k]; if (st.action === 'run') W.app.runNow(); }
+    hintPalette();
+  }
+  W.tutorialOnChange = () => check();
+  // while a lesson is half built, its warnings are expected; say so instead of alarming people
+  W.tutorialBusy = () => !!(T.tut && T.k >= 0 && T.k < T.tut.steps.length && !(T.tut.steps[T.k].action && (T.done || T.mode === 'show')));
+  // clicking near an outline with the matching part places it exactly on the outline
+  W.tutorialSnap = (type, x, y) => {
+    if (!T.tut || T.mode !== 'build' || T.k < 0) return null;
+    let best = null, bd = 45;
+    for (const g of T.ghosts) {
+      if (g.type !== type || W.app.doc.parts.some((p) => p.name === g.name)) continue;
+      const d = Math.hypot(g.x - x, g.y - y);
+      if (d < bd) { bd = d; best = g; }
+    }
+    return best && { x: best.x, y: best.y, rot: best.rot || 0, flip: !!best.flip };
+  };
+  W.tutorialGhostSvg = () => {
+    if (!T.tut || T.mode !== 'build' || T.k < 0 || T.k >= T.tut.steps.length || T.done) return '';
+    const have = new Set(W.app.doc.parts.map((p) => p.name));
+    let s = '';
+    for (const w of T.gwires) s += `<line class="tut-gwire" x1="${w.x1}" y1="${w.y1}" x2="${w.x2}" y2="${w.y2}"/>`;
+    for (const g of T.ghosts) if (!have.has(g.name)) s += `<g class="tut-ghost">${W.app.partSvg(g, true)}</g>`;
+    return s;
+  };
+  function hintPalette() {
+    document.querySelectorAll('.tut-hint').forEach((el) => el.classList.remove('tut-hint'));
+    if (!T.tut || T.mode !== 'build' || T.done || T.k < 0) return;
+    const have = new Set(W.app.doc.parts.map((p) => p.name));
+    const next = T.ghosts.find((g) => !have.has(g.name));
+    if (next) { const el = document.querySelector(`.pal-item[data-place="${next.type}"]`); if (el) el.classList.add('tut-hint'); }
+  }
+  function doForMe() {
+    const { doc, added } = stepDoc(T.tut, T.k);
+    W.app.tutorialShow(doc, added);
+    check();
+  }
+
+  function checklist() {
+    const have = new Set(W.app.doc.parts.map((p) => p.name));
+    const items = T.ghosts.map((g) => `<li class="${have.has(g.name) ? 'ok' : ''}">${have.has(g.name) ? '✓' : '○'} Place a <b>${PART_NAMES[g.type] || g.type}</b>${W.PARTS[g.type].noName ? '' : ` (${W.esc(g.name)}${g.props.value ? ' ' + W.esc(g.props.value) : g.props.model ? ' ' + W.esc(g.props.model) : ''})`}</li>`);
+    if (T.gwires.length) items.push(`<li class="${T.done ? 'ok' : ''}">${T.done ? '✓' : '○'} Draw the wires along the dashed lines <span class="muted">(drag from a pin end)</span></li>`);
+    return `<ul class="tut-list">${items.join('')}</ul>`;
   }
   function showCard() {
     let card = $('#tut');
     if (!card) { card = document.createElement('div'); card.id = 'tut'; card.className = 'tut-card'; $('#canvas-wrap').appendChild(card); }
     const t = T.tut, k = T.k, n = t.steps.length;
-    let body;
-    if (k < 0) body = `<div class="muted small">${t.level} · ${n} steps</div><h3>${W.esc(t.title)}</h3><p>${t.intro}</p>`;
-    else if (k < n) {
+    const bar = `<div class="tut-bar"><div style="width:${Math.round((Math.max(0, k) / n) * 100)}%"></div></div>`;
+    let body, nav;
+    if (k < 0) {
+      body = `<div class="muted small">${t.level} · ${n} steps</div><h3>${W.esc(t.title)}</h3><p>${t.intro}</p>`;
+      nav = `<button data-tc="build" class="go">Build it myself (recommended)</button><button data-tc="show">Just show me</button><button data-tc="close">Leave</button>`;
+    } else if (k < n) {
       const st = t.steps[k];
-      body = `<div class="muted small">Step ${k + 1} of ${n}${st.parts.length ? ' · adds ' + st.parts.filter((p) => !/^[GTV]\d/.test(p)).join(', ') : ''}</div><h3>${W.esc(st.t)}</h3><p>${st.x}</p>` +
-        (st.action === 'run' ? '<div class="row-btns"><button data-tc="run">Run again</button></div>' : '') +
-        (st.action === 'hear' ? '<div class="row-btns"><button data-tc="hear" class="go">Render and play</button></div>' : '');
-    } else body = `<h3>Done: ${W.esc(t.title)}</h3><p>Things to try:</p><ul>${t.outro.map((o) => `<li>${o}</li>`).join('')}</ul>`;
-    card.innerHTML = body + `<div class="row-btns tut-nav">${k >= 0 ? '<button data-tc="back">Back</button>' : ''}${k < n ? `<button data-tc="next" class="go">${k < 0 ? 'Start building' : k === n - 1 ? 'Finish' : 'Next step'}</button>` : ''}<button data-tc="close">${k >= n ? 'Close' : 'Leave tutorial'}</button></div>`;
+      const building = T.mode === 'build' && (T.ghosts.length || T.gwires.length);
+      body = bar + `<div class="muted small">Step ${k + 1} of ${n}</div><h3>${W.esc(st.t)}</h3><p>${st.x}</p>` +
+        (building ? checklist() + (T.done ? '<p class="tut-yay">✓ Nicely done.</p>' : `<p class="muted small">Pick the glowing part on the left, then click on its outline in the drawing.</p>`) : '') +
+        (st.action === 'run' && (T.done || T.mode === 'show') ? '<div class="row-btns"><button data-tc="run">Run it again</button></div>' : '') +
+        (st.action === 'hear' ? '<div class="row-btns"><button data-tc="hear" class="go">🔊 Render and play</button></div>' : '');
+      const ready = T.mode === 'show' || T.done || !building;
+      nav = `<button data-tc="back">Back</button>` + (building && !T.done ? '<button data-tc="forme">Do this step for me</button>' : '') +
+        `<button data-tc="next" class="go"${ready ? '' : ' disabled title="Finish the checklist first, or use Do this step for me"'}>${k === n - 1 ? 'Finish' : 'Next step'}</button><button data-tc="close">Leave</button>`;
+    } else {
+      body = `<h3>🎉 You built it: ${W.esc(t.title)}</h3><p>Things to try next:</p><ul>${t.outro.map((o) => `<li>${o}</li>`).join('')}</ul>`;
+      nav = `<button data-tc="pedal" class="go">🎛 Play it as a pedal</button><button data-tc="close">Close</button>`;
+    }
+    card.innerHTML = body + `<div class="row-btns tut-nav">${nav}</div>`;
     card.onclick = (e) => {
-      const b = e.target.closest('[data-tc]'); if (!b) return;
+      const b = e.target.closest('[data-tc]'); if (!b || b.disabled) return;
       const a = b.dataset.tc;
-      if (a === 'next') { if (T.k + 1 >= n) { T.k = n; showCard(); } else gotoStep(T.k + 1); }
-      else if (a === 'back') { if (T.k <= 0) { T.k = -1; startTutorial(W.TUTORIALS.indexOf(T.tut)); } else gotoStep(T.k - 1); }
-      else if (a === 'close') { card.remove(); T.tut = null; }
+      if (a === 'build' || a === 'show') { T.mode = a; gotoStep(0); }
+      else if (a === 'next') { if (T.k + 1 >= n) { T.k = n; T.ghosts = []; T.gwires = []; W.app.redraw(); showCard(); hintPalette(); } else gotoStep(T.k + 1); }
+      else if (a === 'back') { if (T.k <= 0) startTutorial(W.TUTORIALS.indexOf(T.tut)); else { W.app.tutorialShow(stepDoc(T.tut, T.k - 2 >= 0 ? T.k - 2 : 0).doc, []); if (T.k - 1 === 0) W.app.tutorialShow({ ...T.target, parts: [], wires: [] }, []); gotoStep(T.k - 1); } }
+      else if (a === 'forme') doForMe();
+      else if (a === 'close') { card.remove(); T.tut = null; W.app.redraw(); hintPalette(); }
       else if (a === 'run') W.app.runNow();
       else if (a === 'hear') { const r = $('#au-render'); if (r) { r.scrollIntoView({ block: 'center' }); r.click(); } }
+      else if (a === 'pedal') { card.remove(); T.tut = null; W.showPedal(); }
     };
   }
 
   function tutorialsList() {
-    return `<h3>Tutorials: build a classic pedal</h3><p class="muted small">Each tutorial builds a working circuit one stage at a time and explains what every part does. At each step the new parts are added and selected; run it and listen along the way. These are original drawings of classic, widely published circuit ideas with generic names.</p>
+    return `<h3>Learn to build a pedal</h3><p class="muted small">Each lesson builds a real, working pedal one stage at a time. You place each part yourself on a glowing outline and find out what it does, then hear the result. Start at the top if you're new. These are original drawings of classic, widely published circuit ideas with generic names.</p>
       <div class="cards">${W.TUTORIALS.map((t, i) => `<button class="card" data-tut="${i}"><b>${W.esc(t.title)}</b><span>${t.level} · ${t.steps.length} steps</span><span>${W.esc(t.intro)}</span></button>`).join('')}</div>`;
   }
 
@@ -363,9 +497,9 @@
   W.helpInit = function () {
     applyTips(document);
     new MutationObserver((ms) => { for (const m of ms) for (const n of m.addedNodes) if (n.nodeType === 1) applyTips(n.parentNode || n); }).observe(document.body, { childList: true, subtree: true });
+    // the home screen shows at every start unless its "Show this screen" box is unticked
     let atStart = true;
-    try { atStart = localStorage.getItem('wamplame.homeAtStart') !== '0' && localStorage.getItem('wamplame.welcomed') !== '1'; localStorage.setItem('wamplame.welcomed', '1'); } catch {}
-    try { if (localStorage.getItem('wamplame.homeAtStart') === '1') atStart = true; } catch {}
+    try { atStart = localStorage.getItem('wamplame.homeAtStart') !== '0'; } catch {}
     if (atStart) setTimeout(() => W.showHome(), 50);
   };
 })();

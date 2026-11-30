@@ -386,3 +386,19 @@ button.brand { background: none; border: 0; padding: 0; cursor: pointer; }
 .pv-msg { min-height: 1.3em; color: var(--muted); }
 .pv-msg.bad { color: var(--err); }
 .pv-guitar { width: 100%; padding: 10px; border-radius: 10px; border: 1px solid var(--accent); background: none; color: var(--accent); font-weight: 700; }
+
+/* hands-on tutorials */
+.tut-ghost .sym { stroke: var(--accent); opacity: .9; }
+.tut-ghost .sym .fill { fill: var(--accent); }
+.tut-ghost .hit { fill: rgba(242,162,58,.10); stroke: var(--accent); stroke-dasharray: 3 2; stroke-width: 1; }
+.tut-ghost { animation: ghostpulse 1.6s ease-in-out infinite; }
+@keyframes ghostpulse { 50% { opacity: .45; } }
+.tut-gwire { stroke: var(--accent); stroke-width: 1.4; stroke-dasharray: 4 3; opacity: .7; }
+.tut-list { list-style: none; padding: 0; margin: 8px 0; }
+.tut-list li { padding: 3px 0; }
+.tut-list li.ok { color: var(--ok); }
+.tut-yay { color: var(--ok); font-weight: 700; }
+.tut-bar { height: 5px; background: var(--panel2); border-radius: 3px; overflow: hidden; margin-bottom: 8px; }
+.tut-bar div { height: 100%; background: var(--accent); transition: width .3s; }
+.tut-card .row-btns button:disabled { opacity: .45; cursor: not-allowed; }
+.pal-item.tut-hint { border-color: var(--accent); background: rgba(242,162,58,.15); animation: ghostpulse 1.2s ease-in-out infinite; }

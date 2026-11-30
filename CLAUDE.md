@@ -60,6 +60,20 @@ Global namespace `W`. ngspice via `vendor/eecircuit-engine.umd.js` (patched, see
    Starters now 8 incl. op-amp hard-clip distortion, treble booster, high-gain metal distortion
    (Metal-Zone-style recipe, original values) and dual-peak heavy distortion (HM-2-style recipe:
    resonant L-C peaks at ~120 Hz / ~1.2 kHz, Q ~1.6). Brand names are not used in the app.
+10. DONE (refinement round): `js/dsp.js` (FFT, minimum-phase FIR from a magnitude curve,
+   designed cabinet IR, room IR, biquads). Better synthetic guitar (pick-shaped excitation, pickup
+   resonance), cab convolution for every amp, room option, defaults clean amp + 48 kHz, fair
+   loudness. `js/live.js`: audio-interface input (device/channel, meter, level calibration,
+   record a take), live play through a model fitted to the exact simulator: searches 1-3 stage
+   chains (stages fitted against the simulated waveform at internal nodes via
+   `renderCircuit(..., {allNodes:true})`) and physical pre-filter/clipper/post-filter models,
+   scored by per-frame 1/3-octave band match (not waveform error), plus a tone-correction FIR.
+   Runs in an AudioWorklet loaded from a data: URL (blob URLs fail on file://), ScriptProcessor
+   fallback. `W.liveTestProcess` checks the worklet against the model.
+   `js/home.js`: home screen (shown at start unless unticked), pedal gallery, pedal view
+   (stompbox SVG, draggable knobs, footswitch A/B, cached renders). Tutorials are hands-on:
+   ghost outlines + guide wires, parts snap onto outlines and get the lesson's values, steps
+   complete when connectivity matches (`W.tutorialSnap/OnChange/GhostSvg/Busy`).
 
 ## Testing
 No test runner in the repo. Checks used during development (run with Node + the
@@ -70,6 +84,7 @@ KiCad: real KiCad-saved test schematics (kicad-sch-api reference projects) impor
 synthetic schematics with every rotation/mirror under all 8 conventions (40 cases) give the
 intended netlist; .kicad_pcb generated from the starters imports with identical AC results.
 Tutorials: every step list covers each starter part exactly once and the final step reproduces
-all wires. UI tests must set localStorage `wamplame.welcomed` = 1 (addInitScript) or the welcome
-box blocks clicks.
+all wires. UI tests must set localStorage `wamplame.homeAtStart` = '0' (addInitScript) or the home screen
+blocks clicks. Live-model match (sound-based): boosters/overdrive/distortion 93-99%, fuzz ~84%,
+dual-peak ~67%, high-gain metal ~45%.
 (Schematic-from-picture dropped: it needs a paid AI service.)

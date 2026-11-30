@@ -6,8 +6,14 @@ No accounts, no limits, no paid features.
 
 ## Use it
 
-New here? Open **Help → Tutorials** to build a classic pedal step by step, or **Help → Take the
-tour**. Hover anything for a tip.
+Wamplame opens on a home screen: **Play a pedal** (pick one, turn its knobs, press Play),
+**Learn to build one** (hands-on lessons where you place each part yourself), or **Design your
+own** (the full workbench). Hover anything for a tip.
+
+**Your own guitar:** connect it through an audio interface with **🎸 Plug in your own guitar**
+(in Hear it, or on the home screen). Set your level, record a take (rendered exactly through
+the circuit), or play live through a fast stand-in model of the circuit; how closely it matches
+the exact simulation is shown. Use headphones.
 
 
 Double-click `index.html`. It opens in your browser and works offline; nothing to install.
@@ -68,6 +74,9 @@ the BSD-licensed ngspice).
 | `js/layout.js` | Stripboard and breadboard layouts, build sheets, layout checker |
 | `js/kicad.js` | KiCad schematic and board import |
 | `js/compare.js` | Compare view: A/B listening, spectrum, spectrogram, harmonics |
+| `js/dsp.js` | FFT, filter design, speaker cabinet and room responses |
+| `js/live.js` | Guitar interface input, recording, live play model |
+| `js/home.js` | Home screen, pedal gallery, pedal view |
 | `js/help.js` | Tooltips, guides, tour, tutorials |
 | `js/blocks.js` | Circuit blocks (with their intended connections for checking) |
 | `js/plots.js` | Frequency-response and waveform graphs |
