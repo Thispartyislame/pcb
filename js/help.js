@@ -26,6 +26,12 @@
     reg: 'Voltage regulator: turns 9 V into a steady lower voltage (e.g. 3.3 V for the FV-1).',
     fv1: 'FV-1: a digital effects chip (reverb, chorus, delay). The simulator passes the dry signal through it.',
     eeprom: 'EEPROM: memory chip that holds extra FV-1 programs.',
+    ota: 'OTA (CA3080): an amplifier whose gain is set by a control current. Used in compressors, envelope filters and some phasers.',
+    opto: 'Optocoupler: an LED shining on a light-dependent resistor. Light up the LED and the resistance drops; used for tremolo and compressors.',
+    xfmr: 'Transformer: two coupled coils. Used in classic octave-up fuzzes and for impedance matching.',
+    triode: 'Tube (triode): one half of a 12AX7-type tube. Grid in, plate out, cathode to a resistor. Needs its heater powered too.',
+    bbd: 'BBD delay: a bucket-brigade chip that delays the signal a few milliseconds. Wobble its clock (CV pin) with an LFO for chorus or flanger.',
+    echo: 'Echo chip (PT2399 type): a digital delay chip for echo pedals. A resistor from TIME to ground sets the delay (about 30 to 340 ms).',
     spdt: 'Switch with two positions (A/B), e.g. to swap clipping diodes.',
     spst: 'On/off switch.',
   };

@@ -80,6 +80,22 @@ pedal view make the workbench `inert` while open and move focus in (to the first
 keyboard users); dialogs take focus; `:focus-visible` ring everywhere. Pedal-view audio cache key
 covers the whole circuit. KiCad netlist names lone pins `unconnected-(REF-PadN)` like KiCad.
 
+11. DONE (pedal types round): `js/fxparts.js`: OTA CA3080 (pinout known), LED/LDR optocoupler
+   (B-source LDR, asymmetric light lag), transformer (coupled L, K=0.99), triode (Koren model,
+   12AX7/AT7/AU7; packed two per 9-pin tube), and FUNCTIONAL delay parts `bbd` (IN/OUT/CV/V+/GND,
+   tau = stages/2f, f exponential in CV between fmin..fmax) and `echo` (PT2399-type; TIME pin fed
+   100 uA, tau ~ 30 + 112*V(TIME) ms, darker with longer delay). Their real pinouts were NOT
+   checked (datasheet sites blocked): exported as off-board modules; ask the user for datasheets
+   to make them pin-accurate like the FV-1. DC/AC treat them as a wire. `W.renderCircuit` runs
+   delay parts via `delaySetup`: output PWL from input history, chunk re-run until input stops
+   changing (no feedback: 2 passes; tau > chunk: 1). Renders start from the .op state nudged
+   +-1 mV per node so LFOs start. Starters 12 (+ Chorus, Echo delay, Four-stage phaser, Octave up;
+   laid out with a generator that routes L-wires and verifies nets), blocks 25 (+ LFO, phase
+   stage, opto tremolo, envelope follower, octave rectifier). JFET with Vds ~ 0 is treated as a
+   voltage-controlled resistor (no amplifier warnings). KiCad netlist net names are kept distinct
+   ignoring case. Live guitar: amp shapers have headroom (curve over +-8, `shaperNodes`), output
+   makeup to -20 dBFS like Hear it plus limiter, auto input channel and auto level; simple panel.
+
 ## Testing
 No test runner in the repo. Checks used during development (run with Node + the
 eecircuit-engine package, and Playwright for the UI): every block's `nets` match
@@ -89,7 +105,9 @@ KiCad: real KiCad-saved test schematics (kicad-sch-api reference projects) impor
 synthetic schematics with every rotation/mirror under all 8 conventions (40 cases) give the
 intended netlist; .kicad_pcb generated from the starters imports with identical AC results.
 Tutorials: every step list covers each starter part exactly once and the final step reproduces
-all wires. UI tests must set localStorage `wamplame.homeAtStart` = '0' (addInitScript) or the home screen
+all wires. Compare SPICE/KiCad round trips per part pin, not by net name (auto names n1.. can
+refer to different nets after re-import). Delay pedals: steady 1 kHz tone through the chorus
+swings ~8 dB; a burst through the echo repeats every ~180 ms at about 0.36x. UI tests must set localStorage `wamplame.homeAtStart` = '0' (addInitScript) or the home screen
 blocks clicks. Live-model match (sound-based): boosters/overdrive/distortion 93-99%, fuzz ~84%,
 dual-peak ~67%, high-gain metal ~45%.
 (Schematic-from-picture dropped: it needs a paid AI service.)

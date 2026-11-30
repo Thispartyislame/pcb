@@ -384,12 +384,21 @@
       } else if (/^(U|IC)\d/.test(R)) {
         if (/FV-?1/i.test(V)) { const nodes = {}; for (let i = 1; i <= 28; i++) nodes[i] = pad(i); it = { type: 'fv1', nodes, props: {} }; }
         else if (/24LC|24C/i.test(V)) { const nodes = {}; for (let i = 1; i <= 8; i++) nodes[i] = pad(i); it = { type: 'eeprom', nodes, props: {} }; }
+        else if (/CA3080/i.test(V)) { const nodes = {}; for (const i of [2, 3, 4, 5, 6, 7]) nodes[i] = pad(i); it = { type: 'ota', nodes, props: {} }; }
+        else if (/^BBD/i.test(V)) it = { type: 'bbd', nodes: { in: pad(1), out: pad(2), cv: pad(3), vdd: pad(4), gnd: pad(5) }, props: { stages: (V.match(/(512|1024|2048|4096)/) || [])[1] || '1024' } };
+        else if (/PT2399/i.test(V)) it = { type: 'echo', nodes: { in: pad(1), out: pad(2), time: pad(3), vdd: pad(4), gnd: pad(5) }, props: {} };
         else if (/78L|LM78|1117/i.test(V)) it = { type: 'reg', nodes: /1117/.test(V) ? { gnd: pad(1), out: pad(2), in: pad(3) } : { out: pad(1), gnd: pad(2), in: pad(3) }, props: { model: /05/.test(V) ? '78L05 (5 V)' : /1117/.test(V) ? 'LM1117-3.3 (3.3 V)' : '78L33 (3.3 V)' } };
         else if (/TL07[24]|TL08[24]|4558|5532|LM358|OPA2|NE5532|MC1458|LM1458|TL062|LF353|RC4558|OPA1652|OPA2134/i.test(V)) {
           const model = matchModel('opamp', V, 'TL072');
           items.push({ type: 'opamp', name: ref + 'A', nodes: { o: pad(1), '-': pad(2), '+': pad(3) }, props: { model } });
           it = { type: 'opamp', nameSuffix: 'B', nodes: { o: pad(7), '-': pad(6), '+': pad(5) }, props: { model } };
         } else if (/TL071|LM741|OPA1|NE5534|TL061/i.test(V)) it = { type: 'opamp', nodes: { '-': pad(2), '+': pad(3), o: pad(6) }, props: { model: matchModel('opamp', V, 'TL072') } };
+      } else if (/^OC\d/.test(R)) it = { type: 'opto', nodes: { a: pad(1), k: pad(2), r1: pad(3), r2: pad(4) }, props: {} };
+      else if (/^T\d/.test(R) && pads.length === 4) it = { type: 'xfmr', nodes: { p1: pad(1), p2: pad(2), s1: pad(3), s2: pad(4) }, props: { ratio: (V.match(/1:([\d.]+)/) || [])[1] || '1' } };
+      else if (/^V\d/.test(R) && /12A[XTU]7|ECC8[123]/i.test(V)) {
+        const model = /12AT7|ECC81/i.test(V) ? '12AT7' : /12AU7|ECC82/i.test(V) ? '12AU7' : '12AX7';
+        if (pad(6) || pad(7) || pad(8)) items.push({ type: 'triode', name: ref + 'B', nodes: { p: pad(6), g: pad(7), k: pad(8) }, props: { model } });
+        it = { type: 'triode', nameSuffix: 'A', nodes: { p: pad(1), g: pad(2), k: pad(3) }, props: { model } };
       } else if (/^(J|JACK)\d/.test(R) && /jack|audio|switchcraft|1\/4|6\.35|neutrik|cliff/i.test(F + V)) { jacks.push({ ref, pads, x: at[0] }); continue; }
       if (!it) { skipped.push(`${ref}${V ? ' ' + V : ''}`); continue; }
       for (const k of Object.keys(it.nodes)) if (it.nodes[k] == null || String(it.nodes[k]).startsWith('nc_')) delete it.nodes[k];

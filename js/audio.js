@@ -166,15 +166,45 @@
     const n = x.length, CHK = Math.round(rate * 0.05), PRE = Math.round(rate * 0.001);
     const out = new Float32Array(n);
     const nodes = opts.allNodes ? {} : null;
+    const D = delaySetup(doc, pre, n);
+    W.__lastDelay = D;
     let icLine = null;
+    // Start from the resting state nudged by 1 mV on every node. A real pedal gets this from noise at
+    // power-on; without it an oscillator (like a chorus or phaser LFO) can sit balanced and never start.
+    let startIc = null;
+    {
+      const op = await W.sim.run(pre.netlist);
+      if (op.result) {
+        const skip = new Set(['0', String(pre.ctx.inputNet).toLowerCase()]);
+        const railNets = new Set(pre.conn.nets.filter((x) => x.rails && x.rails.size).map((x) => x.name.toLowerCase()));
+        const ic = [];
+        let k = 0;
+        for (const d of op.result.data) {
+          const m = d.name.match(/^v\((.+)\)$/i);
+          if (!m || m[1].includes('.') || skip.has(m[1].toLowerCase()) || railNets.has(m[1].toLowerCase())) continue;
+          ic.push(`v(${m[1]})=${W.spiceNum(d.values[0] + (k++ % 2 ? 1e-3 : -1e-3))}`);
+        }
+        if (ic.length) startIc = '.ic ' + ic.join(' ');
+      }
+    }
     for (let s = 0; s < n; s += CHK) {
       if (isCancelled()) throw new Error('cancelled');
       const len = Math.min(CHK, n - s), st = s ? s - PRE : 0, ln = len + (s ? PRE : 0);
       const pts = new Array(ln + 1);
       for (let i = 0; i <= ln; i++) pts[i] = (i / rate).toExponential(7) + ' ' + (x[st + i] || 0).toFixed(6);
-      const b = W.build(doc, `.tran ${W.spiceNum(1 / rate)} ${W.spiceNum(ln / rate)} 0 ${W.spiceNum(1 / rate)}${icLine ? ' uic' : ''}`, { inputPwl: pts.join(' '), interp: true, ic: icLine });
-      const { result, errors } = await W.sim.run(b.netlist);
-      if (!result) throw new Error(W.explainSimError(errors, b).text);
+      const inputPwl = pts.join(' ');
+      // delay parts: their outputs come from what went into them earlier. If a chunk needs input it
+      // hasn't produced yet (a delay shorter than the chunk, or feedback), run it again with the new input.
+      let result, b, pass = 0;
+      for (;;) {
+        const delayOut = D ? D.outputs(st, ln, s, rate) : null;
+        b = W.build(doc, `.tran ${W.spiceNum(1 / rate)} ${W.spiceNum(ln / rate)} 0 ${W.spiceNum(1 / rate)}${icLine ? ' uic' : ''}`, { inputPwl, interp: true, ic: icLine || startIc, delayOut: delayOut && delayOut.pwl });
+        const r = await W.sim.run(b.netlist);
+        if (!r.result) throw new Error(W.explainSimError(r.errors, b).text);
+        result = r.result; pass++;
+        if (D) D.passes.push(pass);
+        if (!D || !D.record(result, st, s, len, rate) || pass >= D.maxPass) break;
+      }
       const vec = (name) => result.data.find((d) => d.name.toLowerCase() === name.toLowerCase());
       const tt = vec('time').values, vo = vec(`v(${b.ctx.outputNet})`).values;
       let kIc = -1;
@@ -190,11 +220,80 @@
       const ic = [];
       for (const d of result.data) { const m = d.name.match(/^v\((.+)\)$/i); if (m) ic.push(`v(${m[1]})=${W.spiceNum(d.values[kIc])}`); }
       icLine = '.ic ' + ic.join(' ');
+      if (D) D.commit(s, len);
       onProgress((s + len) / n);
     }
     if (nodes) return { out: await resample(out, rate, RATE), nodes };
     return resample(out, rate, RATE);
   };
+
+  // Delay parts (BBD, echo chip) during rendering. Keeps each one's input and control-pin history and
+  // produces its output: the input from tau seconds ago (tau set by the control pin), band-limited.
+  function delaySetup(doc, built, n) {
+    const parts = doc.parts.filter((p) => W.DELAY_PARTS && W.DELAY_PARTS[p.type]);
+    if (!parts.length) return null;
+    const netOf = (p, pin) => { const x = built.conn.pinNet.get(p.id + ':' + pin); return x ? x.name : '0'; };
+    const S = parts.map((p) => {
+      const M = W.DELAY_PARTS[p.type];
+      return { p, M, ctl: p.type === 'bbd' ? 'cv' : 'time', nin: netOf(p, 'in'), nctl: netOf(p, p.type === 'bbd' ? 'cv' : 'time'), nvdd: netOf(p, 'vdd'), ngnd: netOf(p, 'gnd'),
+        hin: new Float32Array(n), hctl: new Float32Array(n), hout: new Float32Array(n), vdd: 0, mid: 0, known: 0, cur: null, first: true };
+    });
+    const minTau = Math.min(...S.map((d) => d.M.minTau(d.p)));
+    const api = {
+      S, passes: [],
+      maxPass: 8,
+      outputs(st, ln, s, rate) {
+        const pwl = {};
+        for (const d of S) {
+          // until a chunk is simulated, assume its input and control pin carry on as they were
+          if (d.known < s + ln + 1) { const lastIn = d.known ? d.hin[d.known - 1] : d.hin[0], lastC = d.known ? d.hctl[d.known - 1] : d.hctl[0]; for (let g = d.known; g < Math.min(n, s + ln + 1); g++) { d.hin[g] = lastIn; d.hctl[g] = lastC; } }
+          const vals = new Float32Array(ln + 1);
+          let y = st > 0 ? d.hout[st - 1] : d.hin[0];
+          for (let i = 0; i <= ln; i++) {
+            const g = Math.min(n - 1, st + i);
+            const tau = d.M.tau(d.p, d.hctl[g], d.vdd), pos = g - tau * rate;
+            let xin;
+            if (pos <= 0) xin = d.hin[0];
+            else { const k = Math.floor(pos), f = pos - k; xin = d.hin[k] + f * ((k + 1 < n ? d.hin[k + 1] : d.hin[k]) - d.hin[k]); }
+            const a = 1 - Math.exp((-2 * Math.PI * d.M.cutoff(d.p, tau)) / rate);
+            y += a * (xin - y);
+            vals[i] = d.M.shape ? d.mid + d.M.shape(y - d.mid) : y;
+            if (g < n) d.hout[g] = y;
+          }
+          d.cur = vals;
+          pwl[d.p.id] = Array.from(vals, (v, i) => (i / rate).toExponential(7) + ' ' + v.toFixed(6)).join(' ');
+        }
+        return { pwl };
+      },
+      // store what actually arrived at each delay part; returns true if the chunk should be run again
+      record(result, st, s, len, rate) {
+        const vec = (net) => (net === '0' ? null : result.data.find((d) => d.name.toLowerCase() === `v(${net})`.toLowerCase()));
+        const tt = result.data.find((d) => d.name.toLowerCase() === 'time').values;
+        let again = false;
+        for (const d of S) {
+          const vi = vec(d.nin), vc = vec(d.nctl), vv = vec(d.nvdd), vg = vec(d.ngnd);
+          let change = 0;
+          for (let j = 0; j < tt.length; j++) {
+            const g = st + Math.round(tt[j] * rate);
+            if (g < s || g >= s + len) continue;
+            const gnd = vg ? vg.values[j] : 0;
+            const nin = vi ? vi.values[j] : 0, nc = (vc ? vc.values[j] : 0) - gnd;
+            change = Math.max(change, Math.abs(nin - d.hin[g]), Math.abs(nc - d.hctl[g]) * 0.1);
+            d.hin[g] = nin; d.hctl[g] = nc;
+            d.vdd = (vv ? vv.values[j] : 0) - gnd; d.mid = gnd + d.vdd / 2;
+          }
+          d.known = Math.max(d.known, Math.min(n, s + len));
+          // the first chunk starts with the delay line full of the resting input; settle it once
+          if (d.first) { d.first = false; d.hin.fill(d.hin[s] || 0, 0, s); again = true; }
+          if (change > 2e-4) again = true;
+        }
+        return again;
+      },
+      commit() {},
+    };
+    api.maxPass = Math.min(10, 2 + Math.ceil(0.05 / Math.max(1e-4, minTau)));
+    return api;
+  }
 
   // ---------------- amps ----------------
   // Signal reference: 1 V peak at the amp input = 0 dBFS.

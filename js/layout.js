@@ -12,6 +12,7 @@
   W.rowLetter = ROWL;
 
   function classify(c) {
+    if (c.offBoard) return 'off';
     if (['Conn_01x02', 'R_Potentiometer', 'SW_SPDT', 'SW_SPST', 'Conn'].includes(c.part)) return 'off';
     if (c.footprint.includes('TO-92') || c.footprint.includes('SOT-223')) return 'to92';
     if (c.footprint.includes('DIP-8')) return 'dip';

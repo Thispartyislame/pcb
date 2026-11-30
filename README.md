@@ -11,9 +11,12 @@ Wamplame opens on a home screen: **Play a pedal** (pick one, turn its knobs, pre
 own** (the full workbench). Hover anything for a tip.
 
 **Your own guitar:** connect it through an audio interface with **🎸 Plug in your own guitar**
-(in Hear it, or on the home screen). Set your level, record a take (rendered exactly through
-the circuit), or play live through a fast stand-in model of the circuit; how closely it matches
-the exact simulation is shown. Use headphones.
+(in Hear it, or on the home screen): choose the interface, **Connect**, then **Play through the
+pedal**. The input follows whichever interface input your guitar is on and the level sets itself
+as you play. Live play uses a fast stand-in model of the circuit (how closely it matches the
+exact simulation is shown; it can't reproduce delay or chorus). **More options** has the input
+choice, a level reset, and **Record a take**, which becomes the guitar in Hear it for the exact
+sound. Use headphones, and turn off your interface's direct monitoring.
 
 
 Double-click `index.html`. It opens in your browser and works offline; nothing to install.
@@ -47,11 +50,20 @@ Your circuit is saved in the browser automatically; use **File → Save file** t
   LED resistor and more. Results can be applied to the selected part.
 - **Starter circuits** (top of the left panel): transistor booster, treble booster, JFET booster,
   two-transistor fuzz, TS-style overdrive, op-amp hard-clipping distortion, a high-gain metal
-  distortion and a dual-peak "chainsaw" heavy distortion. They are original drawings of classic,
+  distortion, a dual-peak "chainsaw" heavy distortion, a BBD chorus, a PT2399-type echo, a
+  four-stage JFET phaser and an octave-up. They are original drawings of classic,
   widely published circuit ideas with generic names; the two metal ones follow the well-known
   recipes of famous pedals with original values, not factory schematics.
+- **Parts for every kind of pedal**: resistors, capacitors, pots, inductors, transformers; diodes,
+  LEDs, Zeners, silicon and germanium transistors, JFETs, MOSFETs, tubes (12AX7/12AT7/12AU7);
+  op-amps, an OTA (CA3080), an LED/LDR optocoupler, regulators, the FV-1, and two delay parts: a
+  bucket-brigade delay with its clock (chorus, flanger, analog delay) and a PT2399-type echo
+  chip. The delay parts' pins are named by job (IN, OUT, CV/TIME, power) rather than chip pin
+  numbers, which haven't been checked against a datasheet yet: wire them for real from the
+  chip's datasheet. Their delay is heard in Hear it; the graphs treat them as a straight wire.
 - **Circuit blocks** (left panel): finished stages such as buffers, gain stages, clipping and tone
-  controls. Click one then click the drawing, or drag it in. Select part of your own drawing and
+  controls, plus an LFO, a JFET phase-shift stage, an opto tremolo, an envelope follower and an
+  octave-up rectifier. Click one then click the drawing, or drag it in. Select part of your own drawing and
   use **Edit → Save selection as a block** to keep it under **My blocks**, which you can export
   and import.
 - Press `?` for all keyboard shortcuts.
@@ -70,6 +82,7 @@ the BSD-licensed ngspice).
 | `js/sim.js` | Runs the ngspice engine |
 | `js/examples.js` | Starter circuits |
 | `js/chips.js` | FV-1, EEPROM, regulator, crystal, on/off switch |
+| `js/fxparts.js` | OTA, optocoupler, transformer, tube, BBD and echo-chip delay parts |
 | `js/exports.js` | Parts list, KiCad/SPICE export, printing, SPICE/LTspice import |
 | `js/layout.js` | Stripboard and breadboard layouts, build sheets, layout checker |
 | `js/kicad.js` | KiCad schematic and board import |

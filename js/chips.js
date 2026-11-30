@@ -185,5 +185,6 @@ Iref p26 p25 30u
     dcLinks: (p, N, link) => { if (p.props.pos !== 'Open') link(N('1'), N('2')); },
   };
 
+  W.chipSymbol = chip;
   Object.assign(W.PARTS, { fv1: FV1, eeprom: EE, reg: REG, crystal: XTAL, spst: SPST });
 })();

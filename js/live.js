@@ -506,6 +506,7 @@
       const m = await fit(W.app.doc, level(), onProgress || (() => {}), () => L.cancel);
       L.model = m; L.modelKey = docKey();
       const pct = Math.round(m.match * 100);
+      if (W.app.doc.parts.some((q) => W.DELAY_PARTS && W.DELAY_PARTS[q.type])) { note(`Ready, but live play can't reproduce this pedal's delay or chorus: you'll hear its tone without the echoes or shimmer. For the real thing, record a take (More options) and press Render in Hear it.`); return true; }
       note(pct >= 90 ? `Sounds ${pct}% like the exact simulation.` : `Sounds about ${pct}% like the exact simulation: this circuit is hard to approximate live. For the exact sound, record a take (More options).`);
       return true;
     } catch (e) { note(e.message === 'cancelled' ? 'Cancelled.' : e.message, true); return false; }

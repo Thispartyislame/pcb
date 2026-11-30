@@ -342,6 +342,9 @@
           const vgs = pv(part, 'g') - pv(part, 's'), vds = pv(part, 'd') - pv(part, 's');
           info.notes.push(`Gate–source ${W.formatVolts(vgs)}`, `Drain–source ${W.formatVolts(vds)}`);
           const vto = parseFloat((W.MODELS.njf[part.props.model].match(/VTO=(-?[\d.]+)/) || [])[1] || -1);
+          // drain and source at the same DC voltage: used as a voltage-controlled resistor (phasers,
+          // tremolos, switching), not as an amplifier, so the amplifier checks don't apply
+          if (Math.abs(vds) < 0.02 && vgs <= 0.3) { info.notes.push('Used as a voltage-controlled resistor'); break; }
           if (vgs > 0.3) add('warn', `${part.name}'s gate is ${W.formatVolts(vgs)} above its source. A JFET's gate should sit at or below the source, so it's acting like a diode instead of amplifying.`, [part.id]);
           else if (vgs < vto) add('warn', `${part.name} is pinched off (switched off): its gate is ${W.formatVolts(-vgs)} below the source. Reduce the source resistor or raise the gate.`, [part.id]);
           else if (vds < 0.3) add('warn', `${part.name}'s drain is almost at its source voltage (${W.formatVolts(vds)}), so it has no room to swing. The drain resistor is probably too big.`, [part.id]);

@@ -328,9 +328,10 @@
   const PALETTE = [
     ['Wire', [['wire', 'Wire', 'W']]],
     ['Connections', [['input', 'Guitar input'], ['output', 'Output (to amp)'], ['ground', 'Ground'], ['rail', 'Supply rail'], ['tag', 'Net tag']]],
-    ['Passive', [['resistor', 'Resistor'], ['capacitor', 'Capacitor'], ['pot', 'Pot'], ['inductor', 'Inductor'], ['crystal', 'Crystal']]],
-    ['Semiconductors', [['diode', 'Diode'], ['npn', 'NPN transistor'], ['pnp', 'PNP transistor'], ['njf', 'JFET (N)'], ['nmos', 'MOSFET (N)']]],
-    ['ICs', [['opamp', 'Op-amp'], ['reg', 'Voltage regulator'], ['fv1', 'FV-1 DSP chip'], ['eeprom', 'EEPROM (24LC32A)']]],
+    ['Passive', [['resistor', 'Resistor'], ['capacitor', 'Capacitor'], ['pot', 'Pot'], ['inductor', 'Inductor'], ['xfmr', 'Transformer'], ['crystal', 'Crystal']]],
+    ['Semiconductors', [['diode', 'Diode / LED / Zener'], ['npn', 'NPN transistor'], ['pnp', 'PNP transistor'], ['njf', 'JFET (N)'], ['nmos', 'MOSFET (N)'], ['triode', 'Tube (triode)']]],
+    ['ICs', [['opamp', 'Op-amp'], ['ota', 'OTA (CA3080)'], ['reg', 'Voltage regulator'], ['fv1', 'FV-1 DSP chip'], ['eeprom', 'EEPROM (24LC32A)']]],
+    ['Modulation & delay', [['bbd', 'BBD delay (chorus, flanger)'], ['echo', 'Echo chip (PT2399 type)'], ['opto', 'Optocoupler (LED + LDR)']]],
     ['Switches', [['spdt', 'Switch (SPDT)'], ['spst', 'Switch (on/off)']]],
   ];
   function renderPalette() {
