@@ -1,4 +1,4 @@
-// Help: tooltips on everything, quick-start guide, reference, first-run welcome, a guided tour,
+// Help: tooltips on everything, quick-start guide, reference, a guided tour,
 // and build-along tutorials that assemble classic pedal circuits one stage at a time.
 (function () {
   const W = (window.W = window.W || {});
@@ -402,7 +402,11 @@
   }
   W.tutorialOnChange = () => check();
   // while a lesson is half built, its warnings are expected; say so instead of alarming people
-  W.tutorialBusy = () => !!(T.tut && T.k >= 0 && T.k < T.tut.steps.length && !(T.tut.steps[T.k].action && (T.done || T.mode === 'show')));
+  W.tutorialBusy = () => {
+    if (!T.tut || T.k < -1 || T.k >= T.tut.steps.length) return false;
+    if (T.k === -1) return true; // lesson intro: the board is still empty
+    return !(T.tut.steps[T.k].action && (T.done || T.mode === 'show'));
+  };
   // clicking near an outline with the matching part places it exactly on the outline
   W.tutorialSnap = (type, x, y) => {
     if (!T.tut || T.mode !== 'build' || T.k < 0) return null;

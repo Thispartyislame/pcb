@@ -54,8 +54,7 @@ Global namespace `W`. ngspice via `vendor/eecircuit-engine.umd.js` (patched, see
    loudness matching; live spectrum (AnalyserNode), Welch average spectrum, spectrogram,
    harmonics of a pure test note (THD), .ac response overlay.
 9. DONE: help (`js/help.js`): tooltips on every control (TIPS/CMD_TIPS/PART_TIPS, applied via a
-   MutationObserver), Help menu (quick start, reference, tour, shortcuts), first-run welcome
-   (localStorage `wamplame.welcomed`), guided tour, and 8 build-along tutorials over the starters
+   MutationObserver), Help menu (quick start, reference, tour, shortcuts), guided tour, and 8 build-along tutorials over the starters
    (steps list part names; wires come from pruning dangling wires; `W.tutorialStepDoc`).
    Starters now 8 incl. op-amp hard-clip distortion, treble booster, high-gain metal distortion
    (Metal-Zone-style recipe, original values) and dual-peak heavy distortion (HM-2-style recipe:
@@ -74,6 +73,12 @@ Global namespace `W`. ngspice via `vendor/eecircuit-engine.umd.js` (patched, see
    (stompbox SVG, draggable knobs, footswitch A/B, cached renders). Tutorials are hands-on:
    ghost outlines + guide wires, parts snap onto outlines and get the lesson's values, steps
    complete when connectivity matches (`W.tutorialSnap/OnChange/GhostSvg/Busy`).
+
+UI review round: header stays one row down to 1024 px (labels hide/shrink), wraps on tablets
+(menus get their own row), stacks on phones; no sideways page scroll at any width. Home screen and
+pedal view make the workbench `inert` while open and move focus in (to the first choice only for
+keyboard users); dialogs take focus; `:focus-visible` ring everywhere. Pedal-view audio cache key
+covers the whole circuit. KiCad netlist names lone pins `unconnected-(REF-PadN)` like KiCad.
 
 ## Testing
 No test runner in the repo. Checks used during development (run with Node + the

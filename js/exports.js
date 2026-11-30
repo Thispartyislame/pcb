@@ -160,8 +160,9 @@
     for (const c of comps) for (const [pad, n] of c.pins) { if (!n) continue; if (!nets.has(n)) nets.set(n, []); nets.get(n).push([c.ref, pad]); }
     let code = 1;
     for (const [n, nodes] of nets) {
-      const name = n === '0' ? 'GND' : n.replace(/^t_/, '');
-      s += `    (net (code ${q(code++)}) (name ${q('/' + name)})\n${nodes.map(([r, p]) => `      (node (ref ${q(r)}) (pin ${q(p)}))`).join('\n')})\n`;
+      // a pin on its own (an unused optional chip pin) gets KiCad's own 'unconnected' naming instead of a stray net
+      const name = n === '0' ? 'GND' : nodes.length === 1 ? `unconnected-(${nodes[0][0]}-Pad${nodes[0][1]})` : n.replace(/^t_/, '');
+      s += `    (net (code ${q(code++)}) (name ${q(name.startsWith('unconnected-') ? name : '/' + name)})\n${nodes.map(([r, p]) => `      (node (ref ${q(r)}) (pin ${q(p)}))`).join('\n')})\n`;
     }
     s += '  )\n)\n';
     return s;

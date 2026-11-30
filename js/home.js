@@ -55,6 +55,37 @@
   }
   W.pedalSvg = pedalSvg;
 
+
+  // small drawings for the home cards, in the same flat style as the pedals
+  const learnArt = () => {
+    let holes = '';
+    for (let r = 0; r < 6; r++) for (let c = 0; c < 11; c++) holes += `<rect x="${20 + c * 11}" y="${30 + r * 11 + (r > 2 ? 10 : 0)}" width="4" height="4" rx="1" fill="#b9b4a6"/>`;
+    return `<svg width="160" height="130" viewBox="0 0 160 130" aria-hidden="true">
+      <rect x="8" y="14" width="144" height="104" rx="8" fill="#ece8dc" stroke="#cfc9b8"/>
+      <rect x="14" y="18" width="132" height="4" rx="2" fill="#d9534f" opacity=".7"/><rect x="14" y="110" width="132" height="4" rx="2" fill="#3b7dd8" opacity=".7"/>
+      <rect x="12" y="62" width="136" height="4" fill="#d8d3c4"/>${holes}
+      <line x1="33" y1="44" x2="33" y2="54" stroke="#888" stroke-width="2"/><line x1="66" y1="44" x2="66" y2="54" stroke="#888" stroke-width="2"/>
+      <rect x="38" y="38" width="24" height="12" rx="5" fill="#d8b98a"/><rect x="43" y="38" width="3" height="12" fill="#7a4a1d"/><rect x="49" y="38" width="3" height="12" fill="#222"/><rect x="55" y="38" width="3" height="12" fill="#c43"/>
+      <path d="M32 44 h6 M62 44 h4" stroke="#888" stroke-width="2"/>
+      <path d="M84 84 h22 v-6 a11 11 0 0 0 -22 0 z" fill="#2b2b2b"/><line x1="89" y1="84" x2="89" y2="96" stroke="#888" stroke-width="2"/><line x1="95" y1="84" x2="95" y2="96" stroke="#888" stroke-width="2"/><line x1="101" y1="84" x2="101" y2="96" stroke="#888" stroke-width="2"/>
+      <rect x="108" y="30" width="28" height="22" rx="6" fill="none" stroke="#f2a23a" stroke-width="2.5" stroke-dasharray="5 4"/>
+      <rect x="114" y="36" width="16" height="10" rx="3" fill="#f2a23a" opacity=".25"/>
+      <path d="M140 64 l-12 -10" stroke="#f2a23a" stroke-width="2.5" stroke-linecap="round"/><path d="M127 50 l1 6 5 -3" fill="#f2a23a"/>
+    </svg>`;
+  };
+  const designArt = () => `<svg width="170" height="130" viewBox="0 0 170 130" aria-hidden="true">
+      <rect x="4" y="8" width="162" height="114" rx="10" fill="#15171c" stroke="#333845"/>
+      <g fill="#3a4050">${Array.from({ length: 70 }, (_, i) => `<circle cx="${14 + (i % 14) * 11}" cy="${18 + Math.floor(i / 14) * 11}" r=".9"/>`).join('')}</g>
+      <g fill="none" stroke="#7fc3ff" stroke-width="2" stroke-linejoin="round">
+        <path d="M14 46 h18"/><path d="M32 46 l3 -5 4 10 4 -10 4 10 4 -10 3 5"/><path d="M54 46 h14"/>
+        <path d="M68 34 v24 l22 -12 z" fill="#1d2027"/><path d="M90 46 h18"/><path d="M98 46 v-20 h-38 v12 h8"/>
+      </g>
+      <text x="72" y="44" font-size="8" fill="#e6e8ee" font-family="system-ui">−</text><text x="72" y="56" font-size="8" fill="#e6e8ee" font-family="system-ui">+</text>
+      <rect x="108" y="40" width="22" height="12" rx="2" fill="#12301f"/><text x="111" y="49" font-size="7" fill="#8ff0b5" font-family="system-ui">4.5V</text>
+      <path d="M14 112 C 40 112, 50 82, 80 80 S 130 76, 156 86" fill="none" stroke="#f2a23a" stroke-width="2.5"/>
+      <line x1="14" y1="98" x2="156" y2="98" stroke="#333845"/>
+    </svg>`;
+
   // ---------------- home ----------------
   function home() {
     let el = $('#home');
@@ -64,13 +95,14 @@
       <div class="home-hero"><div class="home-logo">Wamplame</div><p>Guitar pedals you can play, understand and build.</p></div>
       <div class="home-cards">
         <button class="home-card" data-h="play"><div class="hc-art">${pedalSvg(W.STARTERS[0].doc(), { width: 110 })}</div><b>Play a pedal</b><span>Pick a classic pedal, turn its knobs and hear it, with built-in guitar or your own.</span></button>
-        <button class="home-card" data-h="learn"><div class="hc-art hc-icon">🔧</div><b>Learn to build one</b><span>Step-by-step lessons: put each part in place yourself and find out what it does.</span></button>
-        <button class="home-card" data-h="design"><div class="hc-art hc-icon">✏️</div><b>Design your own</b><span>The full workbench: draw any circuit, simulate it, then get a parts list and board layout.</span></button>
+        <button class="home-card" data-h="learn"><div class="hc-art">${learnArt()}</div><b>Learn to build one</b><span>Step-by-step lessons: put each part in place yourself and find out what it does.</span></button>
+        <button class="home-card" data-h="design"><div class="hc-art">${designArt()}</div><b>Design your own</b><span>The full workbench: draw any circuit, simulate it, then get a parts list and board layout.</span></button>
       </div>
       <div class="home-links"><button data-h="guitar">🎸 Plug in your guitar</button><button data-h="open">📂 Open a saved circuit</button><button data-h="tour">❓ Show me around the workbench</button></div>
       <label class="chk home-start"><input type="checkbox" id="home-start"${show ? ' checked' : ''}> Show this screen when Wamplame starts</label>
     </div>`;
     el.hidden = false;
+    focusFirst(el, '.home-card');
     el.onclick = (e) => {
       const b = e.target.closest('[data-h]'); if (!b) return;
       const h = b.dataset.h;
@@ -86,8 +118,9 @@
   function gallery() {
     const el = $('#home');
     el.innerHTML = `<div class="home-inner"><div class="home-bar"><button data-g="back">← Back</button><b>Pick a pedal</b><span></span></div>
-      <div class="gallery">${W.STARTERS.map((s, i) => `<button class="gal-item" data-g="${i}">${pedalSvg(s.doc(), { width: 150 })}<b>${W.esc(s.name)}</b><span>${W.esc(s.about)}</span></button>`).join('')}</div>
+      <div class="gallery">${W.STARTERS.map((s, i) => `<button class="gal-item" data-g="${i}">${pedalSvg(s.doc(), { width: 150 })}<b>${W.esc(s.name)}</b>${noKnobs(s) ? '<span class="gal-note">No knobs: just switch it on and play</span>' : ''}<span>${W.esc(s.about)}</span></button>`).join('')}</div>
       <p class="note">Each one is a real, working circuit you can open, change and build. Names are generic: these are original drawings of classic circuit ideas.</p></div>`;
+    focusFirst(el, '.gal-item');
     el.onclick = (e) => {
       const b = e.target.closest('[data-g]'); if (!b) return;
       if (b.dataset.g === 'back') return home();
@@ -97,19 +130,39 @@
     };
   }
   W.showHome = home;
+  function noKnobs(s) { return !s.doc().parts.some((p) => ['pot', 'spdt', 'spst'].includes(p.type)); }
+  // keyboard users land on the first choice; mouse users get no stray focus ring, but Tab still starts inside the screen
+  let usingKeys = false;
+  addEventListener('keydown', (e) => { if (e.key === 'Tab' || e.key.startsWith('Arrow')) usingKeys = true; }, true);
+  addEventListener('pointerdown', () => { usingKeys = false; }, true);
+  function focusFirst(el, sel) {
+    requestAnimationFrame(() => {
+      const b = el.querySelector(sel);
+      if (usingKeys && b) b.focus({ preventScroll: true });
+      else { el.tabIndex = -1; el.focus({ preventScroll: true }); }
+    });
+  }
+
+  // while the home screen or pedal view covers the workbench, keyboard and screen readers skip what's behind it
+  function syncCover() {
+    const open = ['#home', '#pedalview'].some((s) => { const e = $(s); return e && !e.hidden; });
+    for (const s of ['header.top', 'main', 'footer.status']) { const e = $(s); if (e) e.inert = open; }
+  }
+  new MutationObserver(syncCover).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['hidden'] });
 
   // ---------------- pedal view ----------------
   const P = { on: true, playing: null, cache: new Map(), busy: false, cancel: false };
-  const keyOf = () => JSON.stringify({ k: W.app.doc.parts.filter((p) => ['pot', 'spdt', 'spst'].includes(p.type)).map((p) => [p.id, p.props.pos]), clip: $('#pv-src').value, amp: $('#pv-amp').value, lvl: $('#pv-level').value, n: W.app.doc.name, c: W.app.doc.parts.length });
+  // the whole circuit is in the key (values, wiring, supply), so any change re-renders instead of replaying old audio
+  const keyOf = () => { const d = W.app.doc; return JSON.stringify({ parts: d.parts.map((p) => [p.type, p.x, p.y, p.rot, p.flip, p.props]), wires: d.wires, pw: d.power, cp: d.customPower, clip: $('#pv-src').value, amp: $('#pv-amp').value, lvl: $('#pv-level').value }); };
   function pedal() {
     let el = $('#pedalview');
     if (!el) { el = document.createElement('section'); el.id = 'pedalview'; el.className = 'pedalview'; document.body.appendChild(el); }
     const amps = AI().BUILTIN_AMPS;
-    el.innerHTML = `<div class="pv-top"><button data-pv="home">← Home</button><b>${W.esc(W.app.doc.name)}</b><span class="spacer"></span><button data-pv="inside">🔍 Look inside (open the circuit)</button><button data-pv="close">Workbench</button></div>
+    el.innerHTML = `<div class="pv-top"><button data-pv="home">← Home</button><b>${W.esc(W.app.doc.name)}</b><span class="spacer"></span><button data-pv="inside" title="Open this circuit on the workbench to see and change every part">🔍 Look inside</button></div>
       <div class="pv-body">
         <div class="pv-pedal" id="pv-pedal"></div>
         <div class="pv-ctrl">
-          <p class="pv-help">Drag a knob up or down (or scroll on it). Click the footswitch to turn the pedal on and off while it plays.</p>
+          <p class="pv-help">${W.app.doc.parts.some((p) => ['pot', 'spdt', 'spst'].includes(p.type)) ? 'Drag a knob up or down (or scroll on it). ' : 'This pedal has no knobs: it does one thing, always the same way. '}Click the footswitch to turn the pedal on and off while it plays.</p>
           <label class="field"><span>Guitar</span><select id="pv-src">${W.CLIPS.map((c) => `<option value="${c.id}">${W.esc(c.name)}</option>`).join('')}${AI().S.file ? `<option value="file">${W.esc(AI().S.fileName || 'Your recording')}</option>` : ''}</select></label>
           <label class="field"><span>How hard you play</span><select id="pv-level"><option value="0.1">Gently</option><option value="0.3" selected>Normally</option><option value="1">Hard, hot pickups</option></select></label>
           <label class="field"><span>Amp</span><select id="pv-amp">${Object.entries(amps).map(([k, a]) => `<option value="${k}"${k === 'clean' ? ' selected' : ''}>${a.name}</option>`).join('')}</select></label>
@@ -122,6 +175,7 @@
       </div>`;
     el.hidden = false;
     drawPedal();
+    focusFirst(el, '#pv-play');
     el.onclick = (e) => {
       const b = e.target.closest('[data-pv]'); if (!b) return;
       const a = b.dataset.pv;

@@ -127,7 +127,9 @@
       A.issues = issues;
       A.stale = false;
       const n = issues.filter((i) => i.level !== 'info').length;
-      status(results ? (n ? `Ran. ${n} thing${n > 1 ? 's' : ''} to look at.` : 'Ran. No problems found.') : 'Could not run. See the list on the right.');
+      if (W.tutorialBusy && W.tutorialBusy()) status('');
+      else if (!A.doc.parts.length) status('Nothing to run yet: add some parts.');
+      else status(results ? (n ? `Ran. ${n} thing${n > 1 ? 's' : ''} to look at.` : 'Ran. No problems found.') : 'Could not run. See the list on the right.');
     } catch (e) {
       console.error(e);
       A.issues = [{ level: 'error', text: 'Something went wrong inside the simulator: ' + e.message, parts: [] }];
@@ -1089,7 +1091,12 @@
     a.download = name; a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 3000);
   }
-  function modal(html) { $('#modal .modal-box').classList.remove('wide'); $('#modal-body').innerHTML = html; $('#modal').hidden = false; }
+  function modal(html) {
+    $('#modal .modal-box').classList.remove('wide'); $('#modal-body').innerHTML = html; $('#modal').hidden = false;
+    // move focus into the dialog so Tab and screen readers start there (no ring for mouse users: the box itself takes focus)
+    const box = $('#modal .modal-box'); box.tabIndex = -1; box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true');
+    requestAnimationFrame(() => box.focus({ preventScroll: true }));
+  }
 
   // ---------------- commands ----------------
   const CMD = {
