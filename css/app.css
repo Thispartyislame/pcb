@@ -341,3 +341,48 @@ main { display: grid; grid-template-columns: 190px 1fr 300px; min-height: 0; }
 .live-pill .dot { width: 8px; height: 8px; border-radius: 50%; background: #ff5d5d; animation: pulse 1.2s infinite; }
 .live-pill button { background: none; border: 0; color: var(--wire); padding: 0 2px; font-size: 12px; }
 @keyframes pulse { 50% { opacity: .3; } }
+
+/* home, gallery, pedal view */
+button.brand { background: none; border: 0; padding: 0; cursor: pointer; }
+.home, .pedalview { position: fixed; inset: 0; z-index: 45; overflow: auto; background:
+  radial-gradient(1200px 600px at 20% -10%, rgba(242,162,58,.18), transparent 60%), radial-gradient(900px 500px at 110% 110%, rgba(79,163,255,.14), transparent 60%), var(--bg); }
+.home[hidden], .pedalview[hidden] { display: none; }
+.home-inner { max-width: 1080px; margin: 0 auto; padding: 48px 24px; }
+.home-hero { text-align: center; margin-bottom: 34px; }
+.home-logo { font-size: 46px; font-weight: 900; color: var(--accent); letter-spacing: -.02em; }
+.home-hero p { font-size: 18px; color: var(--muted); margin: 6px 0 0; }
+.home-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 18px; }
+.home-card { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 10px; padding: 24px 20px; border-radius: 18px; border: 1px solid var(--line); background: var(--panel); cursor: pointer; transition: transform .15s, border-color .15s, box-shadow .15s; }
+.home-card:hover { transform: translateY(-4px); border-color: var(--accent); box-shadow: 0 14px 40px rgba(0,0,0,.35); }
+.home-card b { font-size: 20px; }
+.home-card span { color: var(--muted); font-size: 14px; line-height: 1.45; }
+.hc-art { height: 150px; display: grid; place-items: center; }
+.hc-icon { font-size: 76px; }
+.home-links { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; margin-top: 26px; }
+.home-links button, .home-bar button, .pv-top button { background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 8px 16px; font-size: 14px; }
+.home-links button:hover, .home-bar button:hover, .pv-top button:hover { border-color: var(--accent); }
+.home-start { justify-content: center; margin-top: 22px; }
+.home-bar { display: flex; align-items: center; gap: 14px; margin-bottom: 18px; font-size: 20px; }
+.gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 16px; }
+.gal-item { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 16px; border-radius: 16px; border: 1px solid var(--line); background: var(--panel); text-align: center; cursor: pointer; transition: transform .15s, border-color .15s; }
+.gal-item:hover { transform: translateY(-3px); border-color: var(--accent); }
+.gal-item span { color: var(--muted); font-size: 12px; line-height: 1.4; }
+.pedal-svg { display: block; filter: drop-shadow(0 10px 18px rgba(0,0,0,.45)); }
+.pedal-txt { font: 700 8px system-ui, sans-serif; fill: rgba(255,255,255,.92); letter-spacing: .06em; }
+.pedal-name { font: 900 15px system-ui, sans-serif; fill: rgba(255,255,255,.95); letter-spacing: .02em; }
+.pedal-knob.live, .pedal-switch.live, .pedal-foot.live { cursor: ns-resize; }
+.pedal-switch.live, .pedal-foot.live { cursor: pointer; }
+.pedal-knob.live:hover circle:nth-child(2) { stroke: var(--accent); stroke-width: 2; }
+.pedal-foot.live:active { transform: translateY(2px); }
+.pv-top { display: flex; align-items: center; gap: 12px; padding: 12px 18px; font-size: 18px; }
+.pv-top .spacer { flex: 1; }
+.pv-body { display: flex; gap: 40px; justify-content: center; align-items: flex-start; padding: 20px; flex-wrap: wrap; }
+.pv-ctrl { width: 340px; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 18px; }
+.pv-help { color: var(--muted); margin-top: 0; line-height: 1.45; }
+.pv-play { width: 100%; padding: 14px; font-size: 20px; font-weight: 800; border-radius: 12px; border: 0; background: var(--accent); color: var(--accent-ink); margin-top: 6px; }
+.pv-play:disabled { opacity: .7; }
+.pv-prog { height: 8px; background: var(--panel2); border-radius: 4px; overflow: hidden; margin-top: 10px; }
+.pv-prog div { height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+.pv-msg { min-height: 1.3em; color: var(--muted); }
+.pv-msg.bad { color: var(--err); }
+.pv-guitar { width: 100%; padding: 10px; border-radius: 10px; border: 1px solid var(--accent); background: none; color: var(--accent); font-weight: 700; }

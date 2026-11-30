@@ -8,7 +8,7 @@
 </head>
 <body>
   <header class="top">
-    <div class="brand">Wamplame</div>
+    <button class="brand" data-cmd="home" title="Home: play a pedal, learn to build one, or design your own">Wamplame</button>
     <input id="circuit-name" class="name" spellcheck="false" aria-label="Circuit name">
     <span id="save-state" class="muted small"></span>
     <nav class="menus">
@@ -88,6 +88,7 @@
       <input id="custom-power" class="custom-power" placeholder="e.g. 24, 12, -12" hidden>
     </label>
     <label class="live" title="Re-run automatically after every change"><input type="checkbox" id="live" checked> Live</label>
+    <button data-cmd="pedalView" class="hdr-btn" title="See this circuit as a pedal: turn the knobs and play it">🎛 Pedal</button>
     <button data-cmd="compare" class="hdr-btn" title="Compare circuits: listen A/B, spectrum, harmonics">Compare</button>
     <button id="run" class="run">▶ Run</button>
   </header>
@@ -175,6 +176,7 @@
   <script src="js/kicad.js"></script>
   <script src="js/compare.js"></script>
   <script src="js/help.js"></script>
+  <script src="js/home.js"></script>
   <script src="js/plots.js"></script>
   <script src="js/calculators.js"></script>
   <script src="js/nam.js"></script>

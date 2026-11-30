@@ -1005,6 +1005,8 @@
   }
   A.modal = (html) => modal(html);
   A.status = (t) => status(t);
+  // used by the pedal view: set a pot position (0..1) or a switch position
+  A.setKnob = (id, val) => { const p = partById(id); if (!p) return; p.props.pos = val; knobChanged(); if (!A.sel.size) renderProps(); };
   A.runNow = () => run();
   // tutorials: show a partly built circuit with the newest parts selected
   A.tutorialShow = (doc, addedIds) => {
@@ -1157,6 +1159,8 @@
     importKicad: () => $('#kicad-in').click(),
     trace: openTrace,
     compare: () => W.openCompare(),
+    home: () => W.showHome(),
+    pedalView: () => W.showPedal(),
     quickstart: () => W.helpCmd.quickstart(),
     reference: () => W.helpCmd.reference(),
     tour: () => W.helpCmd.tour(),

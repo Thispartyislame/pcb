@@ -363,19 +363,9 @@
   W.helpInit = function () {
     applyTips(document);
     new MutationObserver((ms) => { for (const m of ms) for (const n of m.addedNodes) if (n.nodeType === 1) applyTips(n.parentNode || n); }).observe(document.body, { childList: true, subtree: true });
-    let seen = false;
-    try { seen = localStorage.getItem('wamplame.welcomed') === '1'; localStorage.setItem('wamplame.welcomed', '1'); } catch {}
-    if (!seen) setTimeout(() => {
-      W.app.modal(`<h3>Welcome to Wamplame</h3><p>Draw a guitar pedal circuit, run it, hear it through an amp, and get everything you need to build it.</p>
-        <div class="cards"><button class="card" data-welcome="tour"><b>Take the tour</b><span>A one-minute look at each part of the screen.</span></button>
-        <button class="card" data-welcome="tutorials"><b>Build a pedal step by step</b><span>Guided tutorials, from a one-transistor booster to a high-gain distortion.</span></button>
-        <button class="card" data-welcome="explore"><b>Just explore</b><span>The overdrive is already open. Press Run, then try the knobs.</span></button></div>
-        <p class="note">You can find all of this again under the Help menu. Hover anything for a tip.</p>`);
-      $('#modal-body').addEventListener('click', (e) => {
-        const b = e.target.closest('[data-welcome]'); if (!b) return;
-        const w = b.dataset.welcome;
-        if (w === 'tour') W.helpCmd.tour(); else if (w === 'tutorials') W.helpCmd.tutorials(); else $('#modal').hidden = true;
-      });
-    }, 600);
+    let atStart = true;
+    try { atStart = localStorage.getItem('wamplame.homeAtStart') !== '0' && localStorage.getItem('wamplame.welcomed') !== '1'; localStorage.setItem('wamplame.welcomed', '1'); } catch {}
+    try { if (localStorage.getItem('wamplame.homeAtStart') === '1') atStart = true; } catch {}
+    if (atStart) setTimeout(() => W.showHome(), 50);
   };
 })();
