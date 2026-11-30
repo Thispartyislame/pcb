@@ -43,11 +43,39 @@
     const t = ((u - lo) / (hi - lo)) * (g.length - 1), i = Math.floor(t), fr = t - i;
     return g[i] + fr * ((g[i + 1] ?? g[i]) - g[i]);
   }
-  function predict(m, x) {
-    const u = conv(x, m.h1);
+  function predictStage(m, x) {
+    const u = fconv(x, m.h1);
     const v = u.map((q) => gLookup(m, q));
     return conv(v, m.h2);
   }
+  // a model is a chain of stages, each: filter -> clipping curve -> correction filter
+  function predict(model, x) { let s = x; for (const st of model.stages) s = predictStage(st, s); return s; }
+  // How alike two signals SOUND: frame by frame, compare the energy in 1/3-octave bands
+  // (60 Hz-12 kHz). Waveform error is the wrong yardstick for distortion, where a tiny timing
+  // difference in a clipped wave counts as a large error yet sounds the same.
+  const BANDS = []; for (let fc = 63; fc <= 12500; fc *= Math.pow(2, 1 / 3)) BANDS.push(fc);
+  const HANN = (() => { const n = 2048, w = new Float64Array(n); for (let i = 0; i < n; i++) w[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (n - 1)); return w; })();
+  function bandFrames(x) {
+    const N = 2048, out = [];
+    for (let s0 = 0; s0 + N <= x.length; s0 += N / 2) {
+      const re = new Float64Array(N), im = new Float64Array(N);
+      for (let i = 0; i < N; i++) re[i] = x[s0 + i] * HANN[i];
+      W.dsp.fft(re, im);
+      out.push(BANDS.map((fc) => { const lo = Math.max(1, Math.round((fc / 1.12) * N / R)), hi = Math.max(lo + 1, Math.round((fc * 1.12) * N / R)); let e = 0; for (let k = lo; k < hi; k++) e += re[k] * re[k] + im[k] * im[k]; return 10 * Math.log10(e + 1e-20); }));
+    }
+    return out;
+  }
+  function matchOf(y, yh) {
+    const A = bandFrames(y), B = bandFrames(yh);
+    let top = -1e9; for (const f of A) for (const v of f) top = Math.max(top, v);
+    let d = 0, n = 0;
+    for (let i = 1; i < A.length; i++) for (let b = 0; b < BANDS.length; b++) {
+      if (A[i][b] < top - 60) continue; // ignore near-silence
+      d += Math.abs(A[i][b] - B[i][b]); n++;
+    }
+    return n ? Math.max(0, 1 - d / n / 24) : 0; // an average of 24 dB off in every band = no match
+  }
+  const demean = (a) => { let m = 0; for (const v of a) m += v; m /= a.length || 1; return a.map((v) => v - m); };
 
   async function trainingSignal(level) {
     const S = AI().S;
@@ -123,89 +151,178 @@
     const { result } = await W.sim.run(ac.netlist);
     if (!result) throw new Error('The frequency response could not be simulated.');
     const f = Array.from(result.data.find((d) => d.name === 'frequency').values).map((v) => (typeof v === 'object' ? v.real : v));
-    const vi = Array.from(result.data.find((d) => d.name.toLowerCase() === `v(${ac.ctx.inputNet})`.toLowerCase()).values);
-    const magFn = (vo) => {
-      const mag = vo.map((o, i) => Math.hypot(o.real, o.img) / Math.max(1e-12, Math.hypot(vi[i].real, vi[i].img)));
-      return (hz) => {
-        if (hz <= f[0]) return mag[0];
-        if (hz >= f[f.length - 1]) return mag[mag.length - 1];
-        let i = 1; while (f[i] < hz) i++;
-        const t = Math.log(hz / f[i - 1]) / Math.log(f[i] / f[i - 1]);
-        return Math.exp(Math.log(mag[i - 1] + 1e-12) * (1 - t) + Math.log(mag[i] + 1e-12) * t);
-      };
-    };
-    // candidate points: the output, plus internal nodes that carry the signal
-    const outName = `v(${ac.ctx.outputNet})`.toLowerCase();
-    const cands = [];
+    const inN = ac.ctx.inputNet.toLowerCase(), outN = ac.ctx.outputNet.toLowerCase();
+    const vi = Array.from(result.data.find((d) => d.name.toLowerCase() === `v(${inN})`).values);
+    const H = {}; // node -> |V(node)/V(in)| per frequency
     for (const d of result.data) {
-      const nm = d.name.toLowerCase();
-      if (!/^v\(/.test(nm) || nm === `v(${ac.ctx.inputNet})`.toLowerCase() || /^v\((vp|vm)/.test(nm)) continue;
-      const vals = Array.from(d.values);
-      const peak = Math.max(...vals.map((o, i) => Math.hypot(o.real, o.img) / Math.max(1e-12, Math.hypot(vi[i].real, vi[i].img))));
-      if (peak < 0.05 && nm !== outName) continue;
-      cands.push({ nm, vals, peak, out: nm === outName });
+      const m = d.name.toLowerCase().match(/^v\((.+)\)$/);
+      if (!m || m[1] === inN || m[1].includes('.') || /^(vp|vm)/.test(m[1])) continue;
+      H[m[1]] = Array.from(d.values).map((o, i) => Math.hypot(o.real, o.img) / Math.max(1e-12, Math.hypot(vi[i].real, vi[i].img)));
     }
-    cands.sort((a, b) => (b.out - a.out) || (b.peak - a.peak));
-    const pick = cands.slice(0, 30);
+    const interp = (mag) => (hz) => {
+      if (hz <= f[0]) return mag[0];
+      if (hz >= f[f.length - 1]) return mag[mag.length - 1];
+      let i = 1; while (f[i] < hz) i++;
+      const t = Math.log(hz / f[i - 1]) / Math.log(f[i] / f[i - 1]);
+      return Math.exp(Math.log(mag[i - 1] + 1e-12) * (1 - t) + Math.log(mag[i] + 1e-12) * t);
+    };
+    // filter from point a to point b (a = null: from the input)
+    const firCache = {};
+    const fir = (a, b) => {
+      const k = a + '>' + b;
+      if (firCache[k]) return firCache[k];
+      let mag;
+      if (!a) mag = H[b];
+      else { const ha = H[a], hb = H[b], eps = (1e-3 * Math.max(...ha)) ** 2; mag = hb.map((v, i) => (v * ha[i]) / (ha[i] * ha[i] + eps)); }
+      return (firCache[k] = truncate(W.dsp.minPhaseFir(interp(mag), R, 2048)));
+    };
     onProgress(0.03);
-    // 2. exact simulation of a training take
+    // 2. exact simulation of a training take, keeping the signal at every point
     const x = await trainingSignal(level);
-    const y = await W.renderCircuit(doc, x, 'best', (p) => onProgress(0.03 + p * 0.8), isCancelled);
-    // 3. try each point as the place where the clipping happens; keep the best
-    const n = Math.min(x.length, Math.round(R * 1.5)), xs = x.slice(x.length - n), ys = y.slice(y.length - n);
-    let best = null;
-    for (let i = 0; i < pick.length; i++) {
-      if (isCancelled()) throw new Error('cancelled');
-      const h1 = truncate(W.dsp.minPhaseFir(magFn(pick[i].vals), R, 2048));
-      const m = fitWith(h1, xs, ys);
-      if (m && (!best || m.match > best.match)) best = m;
-      onProgress(0.83 + (0.12 * (i + 1)) / pick.length);
-      if (i % 4 === 3) await new Promise((r) => setTimeout(r, 0));
+    const rr = await W.renderCircuit(doc, x, 'best', (p) => onProgress(0.03 + p * 0.72), isCancelled, { allNodes: true });
+    const y = demean(rr.out);
+    // internal points that carry the guitar signal (not bias points), loudest first
+    const sig = {};
+    for (const [k, v] of Object.entries(rr.nodes)) if (H[k] && k !== outN) { const d = demean(v); const r = W.dsp.rms(d); if (r > 0.005 && Math.max(...H[k]) > 0.05) sig[k] = d; }
+    const cands = Object.keys(sig).sort((a, b) => W.dsp.rms(sig[b]) - W.dsp.rms(sig[a])).slice(0, 24);
+    // 3. search on a 1.5 s window: one stage, two stages split at a point, three stages
+    // search window: a soft stretch and a hard stretch of the take, joined
+    const q = Math.floor(x.length / 4), win = (a) => { const o = new Float32Array(Math.round(R * 0.8) + Math.round(R * 1.2)); o.set(a.slice(q, q + Math.round(R * 0.8))); o.set(a.slice(a.length - Math.round(R * 1.2)), Math.round(R * 0.8)); return o; };
+    const xs = win(x), ys = win(y), ns = {};
+    for (const k of cands) ns[k] = win(sig[k]);
+    const tries = [];
+    let step = 0, total = 1 + cands.length * 2 + 25;
+    const tick = async () => { step++; onProgress(0.75 + (0.2 * step) / total); if (step % 4 === 0) { await new Promise((r) => setTimeout(r, 0)); if (isCancelled()) throw new Error('cancelled'); } };
+    // one stage: best pre-filter point
+    for (const k of [outN, ...cands]) { const m = fitWith(fir(null, k), xs, ys); if (m) tries.push({ path: [k], stages: [m], match: matchOf(ys, predict({ stages: [m] }, xs)) }); await tick(); }
+    // two stages: input -> k (learned against the real signal at k), then k -> output
+    const s1 = {}, s2 = {};
+    for (const k of cands) {
+      const a = fitWith(fir(null, k), xs, ns[k]);
+      const b = a && fitWith(fir(k, outN), ns[k], ys);
+      if (a && b) { s1[k] = a; s2[k] = b; tries.push({ path: [k, outN], stages: [a, b], match: matchOf(ys, predict({ stages: [a, b] }, xs)) }); }
+      await tick();
     }
-    if (!best) throw new Error('The circuit barely responds to the guitar, so there is nothing to model.');
-    // 4. refit the winner on the whole take and measure the match
-    const m = fitWith(best.h1, x, y) || best;
+    // three stages through the most promising points
+    const top = tries.filter((t) => t.stages.length === 2).sort((a, b) => b.match - a.match).slice(0, 5).map((t) => t.path[0]);
+    for (const k1 of top) for (const k2 of top) {
+      if (k1 === k2) continue;
+      const mid = fitWith(fir(k1, k2), ns[k1], ns[k2]);
+      if (mid) tries.push({ path: [k1, k2, outN], stages: [s1[k1], mid, s2[k2]], match: matchOf(ys, predict({ stages: [s1[k1], mid, s2[k2]] }, xs)) });
+      await tick();
+    }
+    // physical models: pre-filter -> clipper that saturates at the level the real circuit
+    // reaches at that point -> post-filter. Robust for high gain, where tiny timing differences
+    // make learned curves average out.
+    const shape = (h1, c, hard, h2) => {
+      const K = 401, lo = -8 * c, hi = 8 * c, g = new Float32Array(K);
+      for (let k = 0; k < K; k++) { const u = lo + ((hi - lo) * k) / (K - 1); g[k] = hard ? Math.max(-c, Math.min(c, u)) : c * Math.tanh(u / c); }
+      return { h1, g, lo, hi, slopeLo: 0, slopeHi: 0, vmax: 9, h2: h2 || new Float32Array([1]) };
+    };
+    const clipLevel = {}, clipping = [];
+    for (const k of [outN, ...cands]) {
+      const actual = percentile(k === outN ? ys : ns[k], 0.99);
+      const linear = percentile(fconv(xs, fir(null, k)), 0.99);
+      clipLevel[k] = actual;
+      if (actual > 1e-4 && linear / actual > 1.6) clipping.push({ k, ratio: linear / actual });
+      await tick();
+    }
+    clipping.sort((a, b) => b.ratio - a.ratio);
+    const ck = clipping.slice(0, 5).map((c) => c.k);
+    const setLevel = (stages) => { const yh = predict({ stages }, xs); const g = W.dsp.rms(ys) / Math.max(1e-9, W.dsp.rms(yh)); const last = stages[stages.length - 1]; last.h2 = last.h2.map((v) => v * g); return stages; };
+    for (const k of ck) for (const hard of [false, true]) {
+      const st = setLevel([shape(fir(null, k), clipLevel[k], hard, k === outN ? null : fir(k, outN))]);
+      tries.push({ path: [k], phys: true, stages: st, match: matchOf(ys, predict({ stages: st }, xs)) });
+    }
+    for (const k1 of ck) for (const k2 of ck) {
+      if (k1 === k2 || k1 === outN) continue;
+      for (const hard of [false, true]) {
+        const st = setLevel([shape(fir(null, k1), clipLevel[k1], hard), shape(fir(k1, k2), clipLevel[k2], hard, k2 === outN ? null : fir(k2, outN))]);
+        tries.push({ path: [k1, k2], phys: true, stages: st, match: matchOf(ys, predict({ stages: st }, xs)) });
+      }
+      await tick();
+    }
+    if (!tries.length) throw new Error('The circuit barely responds to the guitar, so there is nothing to model.');
+    // prefer the simplest chain that is within 1% of the best
+    tries.sort((a, b) => b.match - a.match);
+    const bestMatch = tries[0].match;
+    const pick = tries.filter((t) => t.match >= bestMatch - 0.01).sort((a, b) => a.stages.length - b.stages.length || b.match - a.match)[0];
+    // 4. refit the chosen chain on the whole take (physical models need no refit)
+    const full = (k) => (k === outN ? y : sig[k]);
+    let stages = [];
+    let src = null;
+    if (pick.phys) stages = pick.stages;
+    else for (const k of pick.path) {
+      const inSig = src ? full(src) : x;
+      stages.push(fitWith(fir(src, k), inSig, full(k)) || pick.stages[stages.length]);
+      src = k;
+    }
+    const model = { stages, path: pick.path };
+    // 5. tone correction: match the average spectrum of the real output (1/3-octave smoothed),
+    // which is what the ear notices most in heavy distortion
+    const avg = (a) => {
+      const N = 4096, acc = new Float64Array(N / 2); let fr = 0;
+      for (let s0 = 0; s0 + N <= a.length; s0 += N / 2) { const re = new Float64Array(N), im = new Float64Array(N); for (let i = 0; i < N; i++) re[i] = a[s0 + i] * (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / N)); W.dsp.fft(re, im); for (let k = 0; k < N / 2; k++) acc[k] += re[k] * re[k] + im[k] * im[k]; fr++; }
+      return (hz) => { const lo = Math.max(1, Math.round((hz / 1.12) * N / R)), hi = Math.min(N / 2 - 1, Math.max(lo + 1, Math.round((hz * 1.12) * N / R))); let e = 0; for (let k = lo; k < hi; k++) e += acc[k]; return e / (hi - lo) / Math.max(1, fr); };
+    };
+    {
+      const pre = predict(model, x);
+      const A = avg(y), B = avg(pre);
+      const corr = (hz) => { if (hz < 40 || hz > 16000) return 1; const r = Math.sqrt((A(hz) + 1e-18) / (B(hz) + 1e-18)); return Math.min(8, Math.max(0.125, r)); };
+      const c = truncate(W.dsp.minPhaseFir(corr, R, 1024));
+      const last = model.stages[model.stages.length - 1];
+      const tried = { ...last, h2: conv(Float32Array.from([...last.h2, ...new Array(c.length).fill(0)]), c) };
+      const cand = { stages: [...model.stages.slice(0, -1), tried] };
+      if (matchOf(y, predict(cand, x)) > matchOf(y, pre)) model.stages = cand.stages;
+    }
+    if (W.__liveDebug) W.__liveDebug.push({ tries: tries.slice(0, 12).map((t) => t.path.join('>') + ' ' + (t.match * 100).toFixed(1)), pick: pick.path.join('>') + ' ' + (pick.match * 100).toFixed(1), stageMatches: stages.map((m) => m && (m.match * 100).toFixed(1)) });
+    model.match = matchOf(y, predict(model, x));
+    if (model.match < pick.match - 0.05) { model.stages = pick.stages; model.match = matchOf(y, predict(model, x)); }
+    model.taps = model.stages.reduce((t, m) => t + m.h1.length + m.h2.length, 0);
     onProgress(1);
-    return m;
+    return model;
   }
   W.liveFit = fit;
   W.livePredict = predict;
+  W.liveMatch = matchOf;
 
   // ---------------- real-time processing ----------------
   const PROC = `
     class WamplameLive extends AudioWorkletProcessor {
-      constructor() { super(); this.m = null; this.inGain = 1; this.bypass = false; this.rec = false; this.ch = -1;
+      constructor() { super(); this.st = []; this.inGain = 1; this.bypass = false; this.rec = false; this.ch = -1;
         this.port.onmessage = (e) => { const d = e.data; if (d.model !== undefined) this.setModel(d.model); if (d.inGain !== undefined) this.inGain = d.inGain; if (d.bypass !== undefined) this.bypass = d.bypass; if (d.rec !== undefined) this.rec = d.rec; if (d.ch !== undefined) this.ch = d.ch; }; }
-      setModel(m) { this.m = m; if (!m) return; this.L1 = m.h1.length; this.L2 = m.h2.length; this.xb = new Float32Array(this.L1 * 2); this.vb = new Float32Array(this.L2 * 2); this.p1 = 0; this.p2 = 0; }
-      g(u) { const m = this.m, g = m.g; if (u <= m.lo) return Math.max(-m.vmax, g[0] + (u - m.lo) * m.slopeLo); if (u >= m.hi) return Math.min(m.vmax, g[g.length - 1] + (u - m.hi) * m.slopeHi); const t = ((u - m.lo) / (m.hi - m.lo)) * (g.length - 1), i = t | 0, f = t - i; return g[i] + f * ((i + 1 < g.length ? g[i + 1] : g[i]) - g[i]); }
+      setModel(model) {
+        this.st = model ? model.stages.map((m) => ({ m, L1: m.h1.length, L2: m.h2.length, xb: new Float32Array(m.h1.length * 2), vb: new Float32Array(m.h2.length * 2), p1: 0, p2: 0 })) : [];
+      }
+      g(m, u) { const g = m.g; if (u <= m.lo) return Math.max(-m.vmax, g[0] + (u - m.lo) * m.slopeLo); if (u >= m.hi) return Math.min(m.vmax, g[g.length - 1] + (u - m.hi) * m.slopeHi); const t = ((u - m.lo) / (m.hi - m.lo)) * (g.length - 1), i = t | 0, f = t - i; return g[i] + f * ((i + 1 < g.length ? g[i + 1] : g[i]) - g[i]); }
+      stage(s, xv) {
+        const m = s.m, L1 = s.L1, L2 = s.L2;
+        s.xb[s.p1] = xv; s.xb[s.p1 + L1] = xv;
+        let u = 0; const h1 = m.h1, xb = s.xb, b1 = s.p1 + L1;
+        for (let k = 0; k < L1; k++) u += h1[k] * xb[b1 - k];
+        s.p1 = (s.p1 + 1) % L1;
+        const v = this.g(m, u);
+        s.vb[s.p2] = v; s.vb[s.p2 + L2] = v;
+        let y = 0; const h2 = m.h2, vb = s.vb, b2 = s.p2 + L2;
+        for (let k = 0; k < L2; k++) y += h2[k] * vb[b2 - k];
+        s.p2 = (s.p2 + 1) % L2;
+        return y;
+      }
       process(inputs, outputs) {
         const inp = inputs[0], out = outputs[0][0]; if (!out) return true;
         const n = out.length, chs = inp.length;
-        const peak = [0];
+        let peak = 0;
         const recBuf = this.rec ? new Float32Array(n) : null;
         for (let i = 0; i < n; i++) {
           let x = 0;
           if (chs) x = this.ch >= 0 && this.ch < chs ? inp[this.ch][i] : (inp[0][i] + (chs > 1 ? inp[1][i] : 0)) / Math.min(2, chs);
           if (recBuf) recBuf[i] = x;
-          const a = Math.abs(x); if (a > peak[0]) peak[0] = a;
-          const xv = x * this.inGain; // volts at the pedal input
-          let y = xv;
-          if (this.m && !this.bypass) {
-            const m = this.m, L1 = this.L1, L2 = this.L2;
-            this.xb[this.p1] = xv; this.xb[this.p1 + L1] = xv;
-            let u = 0; const h1 = m.h1, xb = this.xb, b1 = this.p1 + L1;
-            for (let k = 0; k < L1; k++) u += h1[k] * xb[b1 - k];
-            this.p1 = (this.p1 + 1) % L1;
-            const v = this.g(u);
-            this.vb[this.p2] = v; this.vb[this.p2 + L2] = v;
-            let s = 0; const h2 = m.h2, vb = this.vb, b2 = this.p2 + L2;
-            for (let k = 0; k < L2; k++) s += h2[k] * vb[b2 - k];
-            this.p2 = (this.p2 + 1) % L2;
-            y = s;
-          }
+          const a = Math.abs(x); if (a > peak) peak = a;
+          let y = x * this.inGain; // volts at the pedal input
+          if (!this.bypass) for (const s of this.st) y = this.stage(s, y);
           out[i] = y * 0.5; // 1 V peak at the amp input = 0 dBFS, as in rendering
         }
-        this.port.postMessage({ peak: peak[0], rec: recBuf });
+        this.port.postMessage({ peak, rec: recBuf });
         return true;
       }
     }
@@ -427,5 +544,13 @@
     updateButtons();
   }
   W.openGuitar = open;
+  // test hook: run the real-time processor code offline over x (volts in, volts out)
+  W.liveTestProcess = (model, x) => {
+    const P = new Function('AudioWorkletProcessor', 'registerProcessor', PROC + '; return WamplameLive;')(class { constructor() { this.port = { postMessage() {} }; } }, () => {});
+    const p = new P(); p.setModel(model); p.inGain = 1;
+    const y = new Float32Array(x.length);
+    for (let s = 0; s < x.length; s += 128) { const inb = x.slice(s, s + 128), ob = new Float32Array(inb.length); p.process([[inb]], [[ob]]); for (let i = 0; i < ob.length; i++) y[s + i] = ob[i] * 2; }
+    return y;
+  };
   W.liveRebuildChain = () => rebuildChain();
 })();

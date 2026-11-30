@@ -156,7 +156,8 @@
   }
 
   // ---------------- circuit rendering (chunked transient) ----------------
-  W.renderCircuit = async function (doc, volts, quality, onProgress, isCancelled) {
+  // opts.allNodes: also return every node's waveform ({ out, nodes: { name: Float32Array } }, 48 kHz only)
+  W.renderCircuit = async function (doc, volts, quality, onProgress, isCancelled, opts = {}) {
     const rate = quality === 'best' ? 48000 : 24000;
     const pre = W.build(doc);
     if (!pre.netlist) throw new Error((pre.issues.find((i) => i.level === 'error') || { text: 'Fix the problems in the list first.' }).text);
@@ -164,6 +165,7 @@
     const x = await resample(volts, RATE, rate);
     const n = x.length, CHK = Math.round(rate * 0.05), PRE = Math.round(rate * 0.001);
     const out = new Float32Array(n);
+    const nodes = opts.allNodes ? {} : null;
     let icLine = null;
     for (let s = 0; s < n; s += CHK) {
       if (isCancelled()) throw new Error('cancelled');
@@ -178,7 +180,10 @@
       let kIc = -1;
       for (let j = 0; j < tt.length; j++) {
         const idx = st + Math.round(tt[j] * rate);
-        if (idx >= s && idx < s + len) out[idx] = vo[j];
+        if (idx >= s && idx < s + len) {
+          out[idx] = vo[j];
+          if (nodes) for (const d of result.data) { const m = d.name.match(/^v\((.+)\)$/i); if (!m || m[1].includes('.')) continue; (nodes[m[1].toLowerCase()] = nodes[m[1].toLowerCase()] || new Float32Array(n))[idx] = d.values[j]; }
+        }
         if (idx === s + len - PRE) kIc = j;
       }
       if (kIc < 0) kIc = tt.length - 1;
@@ -187,6 +192,7 @@
       icLine = '.ic ' + ic.join(' ');
       onProgress((s + len) / n);
     }
+    if (nodes) return { out: await resample(out, rate, RATE), nodes };
     return resample(out, rate, RATE);
   };
 
