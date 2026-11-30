@@ -198,10 +198,20 @@
 
   // ---------------- amps ----------------
   // Signal reference: 1 V peak at the amp input = 0 dBFS.
-  function curve(gain, bias = 0) {
-    const c = new Float32Array(4097), off = Math.tanh(bias), norm = Math.tanh(gain + bias) - off;
-    for (let i = 0; i < c.length; i++) { const x = (i / (c.length - 1)) * 2 - 1; c[i] = (Math.tanh(gain * x + bias) - off) / Math.abs(norm); }
+  // A WaveShaper hard-clips anything outside -1..1, so each shaper gets headroom: its input is scaled
+  // down by SHAPE_RANGE and the curve spans -SHAPE_RANGE..SHAPE_RANGE. Inside -1..1 the result is the
+  // same as before; louder signals saturate smoothly instead of clipping (live guitars can be hot).
+  const SHAPE_RANGE = 8;
+  function curve(gain, bias = 0, range = 1) {
+    const c = new Float32Array(range > 1 ? 16385 : 4097), off = Math.tanh(bias), norm = Math.tanh(gain + bias) - off;
+    for (let i = 0; i < c.length; i++) { const x = ((i / (c.length - 1)) * 2 - 1) * range; c[i] = (Math.tanh(gain * x + bias) - off) / Math.abs(norm); }
     return c;
+  }
+  // shaper with headroom, as two nodes: [scale down, curve]
+  function shaperNodes(ctx, g, bias) {
+    const pre = ctx.createGain(); pre.gain.value = 1 / SHAPE_RANGE;
+    const x = ctx.createWaveShaper(); x.curve = curve(g, bias, SHAPE_RANGE); x.oversample = '4x';
+    return [pre, x];
   }
   const BUILTIN_AMPS = {
     clean: { name: 'Clean combo', chain: (n) => [n.gain(2), n.shape(1.2), n.shelf('lowshelf', 120, 2), n.peak(700, -2, 0.8), n.shelf('highshelf', 3000, 2), n.gain(0.8), n.shape(0.8), ...n.cab()] },
@@ -215,12 +225,12 @@
     const biq = (t, f, g = 0, q = 0.707) => { const x = oc.createBiquadFilter(); x.type = t; x.frequency.value = f; x.gain.value = g; x.Q.value = q; return x; };
     const n = {
       gain: (g) => { const x = oc.createGain(); x.gain.value = g; return x; },
-      shape: (g, bias) => { const x = oc.createWaveShaper(); x.curve = curve(g, bias); x.oversample = '4x'; return x; },
+      shape: (g, bias) => shaperNodes(oc, g, bias),
       hp: (f) => biq('highpass', f), lp: (f) => biq('lowpass', f),
       peak: (f, g, q) => biq('peaking', f, g, q), shelf: (t, f, g) => biq(t, f, g),
       cab: () => [convolver(oc, W.dsp.cabIR(RATE))],
     };
-    const nodes = [n.gain(Math.pow(10, trimDb / 20)), ...BUILTIN_AMPS[type].chain(n)];
+    const nodes = [n.gain(Math.pow(10, trimDb / 20)), ...BUILTIN_AMPS[type].chain(n).flat()];
     let prev = src; for (const x of nodes) { prev.connect(x); prev = x; }
     prev.connect(oc.destination); src.start();
     return (await oc.startRendering()).getChannelData(0).slice();
@@ -430,6 +440,8 @@
       if (saved) { S.nam = W.loadNam(saved.text); S.nam.name = saved.name; $('#au-nam-name').textContent = saved.name; }
     } catch {}
     $('#au-trim').addEventListener('input', () => { $('#au-trim-v').textContent = (+$('#au-trim').value > 0 ? '+' : '') + $('#au-trim').value + ' dB'; });
+    $('#au-trim').addEventListener('change', () => W.liveRebuildChain && W.liveRebuildChain());
+    $('#au-level').addEventListener('change', () => W.liveRebuildChain && W.liveRebuildChain());
     $('#au-render').addEventListener('click', render);
     $('#au-cancel').addEventListener('click', () => { S.cancel = true; });
     $('#au-play').addEventListener('click', () => play('result'));
@@ -451,5 +463,5 @@
     });
   }
   W.audioInit = init;
-  W.audioInternals = { makeClip, runAmp, wav, decodeFile, resample, normalize, ac, BUILTIN_AMPS, RATE, convolver, curve, S };
+  W.audioInternals = { makeClip, runAmp, runBuiltin, wav, decodeFile, resample, normalize, ac, BUILTIN_AMPS, RATE, convolver, curve, shaperNodes, S };
 })();

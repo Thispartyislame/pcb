@@ -1,4 +1,4 @@
-// Your own guitar: audio-interface input with a level meter and calibration, recording a DI
+// Your own guitar: audio-interface input with a level meter and automatic level, recording a DI
 // take (rendered exactly through the circuit like any clip), and live playing through a fast
 // approximate model of the circuit.
 //
@@ -287,9 +287,10 @@
   W.liveMatch = matchOf;
 
   // ---------------- real-time processing ----------------
+  // ch: -1 = automatic (use the input that has the guitar on it), -2 = mix both, 0/1 = that input only
   const PROC = `
     class WamplameLive extends AudioWorkletProcessor {
-      constructor() { super(); this.st = []; this.inGain = 1; this.bypass = false; this.rec = false; this.ch = -1;
+      constructor() { super(); this.st = []; this.inGain = 1; this.bypass = false; this.rec = false; this.ch = -1; this.pw = [0, 0]; this.sel = 0;
         this.port.onmessage = (e) => { const d = e.data; if (d.model !== undefined) this.setModel(d.model); if (d.inGain !== undefined) this.inGain = d.inGain; if (d.bypass !== undefined) this.bypass = d.bypass; if (d.rec !== undefined) this.rec = d.rec; if (d.ch !== undefined) this.ch = d.ch; }; }
       setModel(model) {
         this.st = model ? model.stages.map((m) => ({ m, L1: m.h1.length, L2: m.h2.length, xb: new Float32Array(m.h1.length * 2), vb: new Float32Array(m.h2.length * 2), p1: 0, p2: 0 })) : [];
@@ -311,25 +312,34 @@
       process(inputs, outputs) {
         const inp = inputs[0], out = outputs[0][0]; if (!out) return true;
         const n = out.length, chs = inp.length;
+        // automatic input: follow whichever channel carries the most signal (with hysteresis), so a
+        // guitar on input 1 isn't halved by mixing in an empty input 2
+        if (chs > 1 && this.ch === -1) {
+          for (let c = 0; c < 2; c++) { let e = 0; const b = inp[c]; for (let i = 0; i < n; i++) e += b[i] * b[i]; this.pw[c] = 0.97 * this.pw[c] + 0.03 * (e / n); }
+          if (this.pw[1 - this.sel] > 4 * this.pw[this.sel] + 1e-12) this.sel = 1 - this.sel;
+        }
+        const one = chs === 0 ? -1 : chs === 1 ? 0 : this.ch >= 0 ? Math.min(this.ch, chs - 1) : this.ch === -1 ? this.sel : -2;
         let peak = 0;
         const recBuf = this.rec ? new Float32Array(n) : null;
         for (let i = 0; i < n; i++) {
-          let x = 0;
-          if (chs) x = this.ch >= 0 && this.ch < chs ? inp[this.ch][i] : (inp[0][i] + (chs > 1 ? inp[1][i] : 0)) / Math.min(2, chs);
+          const x = one === -1 ? 0 : one >= 0 ? inp[one][i] : (inp[0][i] + inp[1][i]) / 2;
           if (recBuf) recBuf[i] = x;
           const a = Math.abs(x); if (a > peak) peak = a;
           let y = x * this.inGain; // volts at the pedal input
           if (!this.bypass) for (const s of this.st) y = this.stage(s, y);
-          out[i] = y * 0.5; // 1 V peak at the amp input = 0 dBFS, as in rendering
+          out[i] = y; // volts at the amp input; the amp chain expects 1 V peak = full scale, as in rendering
         }
-        this.port.postMessage({ peak, rec: recBuf });
+        this.port.postMessage({ peak, rec: recBuf, ch: one });
         return true;
       }
     }
     registerProcessor('wamplame-live', WamplameLive);`;
 
-  const L = { stream: null, src: null, node: null, chain: [], model: null, modelKey: null, inGain: 2, on: false, bypass: false, recording: null, peak: 0, raf: 0, fitting: false, cancel: false };
+  const L = { stream: null, src: null, node: null, chain: [], model: null, modelKey: null, inGain: 2, on: false, bypass: false, recording: null, peak: 0, raf: 0, fitting: false, cancel: false,
+    autoMax: 0, makeup: 1, makeupKey: '', ch: 0, amp: null };
   W.liveState = L;
+  const level = () => +($('#au-level') ? $('#au-level').value : 0.3);
+  const target = () => level() * 1.5; // your hardest playing lands here, in volts at the pedal input
   try { const g = parseFloat(localStorage.getItem('wamplame.inGain')); if (g > 0) L.inGain = g; } catch {}
 
   async function makeNode(ctx) {
@@ -340,7 +350,7 @@
       return { node, post: (d) => node.port.postMessage(d), kind: 'worklet' };
     } catch (e) {
       // fallback: main-thread processing (more latency, but works everywhere)
-      const sp = ctx.createScriptProcessor(512, 2, 1);
+      const sp = ctx.createScriptProcessor(1024, 2, 1);
       const P = new Function('AudioWorkletProcessor', 'registerProcessor', PROC.replace("registerProcessor('wamplame-live', WamplameLive);", 'return WamplameLive;'))(class { constructor() { this.port = {}; } }, () => {});
       const p = new P();
       p.port.postMessage = (d) => onBlock(d);
@@ -348,23 +358,61 @@
       return { node: sp, post: (d) => p.port.onmessage({ data: d }), kind: 'script' };
     }
   }
+  // automatic level: the loudest thing you've played so far is set to the guitar level chosen in
+  // Hear it. It only ever turns down, so it settles after a few hard strums.
+  function autoLevel(peak) {
+    if (peak < 0.003 || peak <= L.autoMax) return;
+    L.autoMax = peak;
+    const g = Math.min(60, target() / peak);
+    if (Math.abs(20 * Math.log10(g / L.inGain)) > 0.5) {
+      L.inGain = g;
+      if (L.proc) L.proc.post({ inGain: g });
+      try { localStorage.setItem('wamplame.inGain', String(g)); } catch {}
+    }
+  }
   function onBlock(d) {
     L.peak = Math.max(L.peak * 0.9, d.peak);
+    if (d.ch !== undefined) L.ch = d.ch;
+    autoLevel(d.peak);
     if (L.recording && d.rec) { L.recording.chunks.push(d.rec); L.recording.len += d.rec.length; if (L.recording.len >= L.recording.max) stopRecording(); }
   }
+  function resetLevel() {
+    L.autoMax = 0; L.inGain = target() / 0.3;
+    if (L.proc) L.proc.post({ inGain: L.inGain });
+    note('Level reset: play your hardest for a couple of seconds and it sets itself again.');
+  }
 
-  // amp chain for live use (same amps as rendering, plus cabinet and room)
+  // amp chain for live use: the same amps as rendering (with the same input trim), cabinet included
+  const ampNow = () => { const a = L.amp || ($('#au-amp') ? $('#au-amp').value : 'clean'); return AI().BUILTIN_AMPS[a] || a === 'direct' ? a : 'clean'; };
+  const trimDb = () => +($('#au-trim') ? $('#au-trim').value : 0);
   function liveChain(ctx, amp) {
-    const B = AI().BUILTIN_AMPS;
     const biq = (t, f, g = 0, q = 0.707) => { const x = ctx.createBiquadFilter(); x.type = t; x.frequency.value = f; x.gain.value = g; x.Q.value = q; return x; };
     const n = {
       gain: (g) => { const x = ctx.createGain(); x.gain.value = g; return x; },
-      shape: (g, bias) => { const x = ctx.createWaveShaper(); x.curve = AI().curve(g, bias); x.oversample = '4x'; return x; },
+      shape: (g, bias) => AI().shaperNodes(ctx, g, bias),
       hp: (f) => biq('highpass', f), lp: (f) => biq('lowpass', f), peak: (f, g, q) => biq('peaking', f, g, q), shelf: (t, f, g) => biq(t, f, g),
       cab: () => [AI().convolver(ctx, W.dsp.cabIR(ctx.sampleRate))],
     };
-    const nodes = amp === 'direct' ? [] : B[amp] ? B[amp].chain(n) : B.clean.chain(n);
-    return nodes;
+    const trim = n.gain(Math.pow(10, trimDb() / 20));
+    if (amp === 'direct') { trim.gain.value *= 0.5; return [trim]; }
+    return [trim, ...AI().BUILTIN_AMPS[amp].chain(n).flat()];
+  }
+  // loudness: like Hear it, a typical guitar through the amp comes out at about -20 dBFS (RMS)
+  async function updateMakeup() {
+    const amp = ampNow(), key = [amp, level(), trimDb()].join('|');
+    if (key === L.makeupKey) return;
+    L.makeupKey = key;
+    const I = AI(), ref = I.makeClip(W.CLIPS[0].id).map((v) => v * level());
+    const y = amp === 'direct' ? ref.map((v) => v * 0.5 * Math.pow(10, trimDb() / 20)) : await I.runBuiltin(amp, ref, trimDb());
+    if (L.makeupKey !== key) return;
+    L.makeup = Math.min(30, 0.1 / Math.max(1e-6, W.dsp.rms(y)));
+    setVolume();
+  }
+  const volume = () => +($('#lv-vol') ? $('#lv-vol').value : 60);
+  function setVolume() {
+    if (!L.master) return;
+    const g = L.on ? L.makeup * Math.pow(volume() / 60, 2) : 0;
+    L.master.gain.setTargetAtTime(g, AI().ac().currentTime, 0.02);
   }
 
   async function connect(deviceId) {
@@ -376,9 +424,13 @@
     const p = await makeNode(ctx);
     L.proc = p;
     L.src.connect(p.node);
+    L.autoMax = L.inGain > 0 ? target() / L.inGain : 0; // remembered level: only re-adjusts if you play louder
     p.post({ inGain: L.inGain, bypass: true, model: null, ch: +($('#lv-ch') ? $('#lv-ch').value : -1) });
     L.master = ctx.createGain(); L.master.gain.value = 0;
-    L.master.connect(ctx.destination);
+    // safety limiter: nothing past the amp can clip the sound card
+    L.limit = ctx.createDynamicsCompressor();
+    L.limit.threshold.value = -6; L.limit.knee.value = 3; L.limit.ratio.value = 20; L.limit.attack.value = 0.002; L.limit.release.value = 0.15;
+    L.master.connect(L.limit); L.limit.connect(ctx.destination);
     rebuildChain();
     meter();
     return p.kind;
@@ -388,55 +440,41 @@
     const ctx = AI().ac();
     try { L.proc.node.disconnect(); } catch {}
     for (const n of L.chain) try { n.disconnect(); } catch {}
-    const amp = $('#au-amp') ? $('#au-amp').value : 'clean';
-    L.chain = liveChain(ctx, amp === 'nam' ? 'clean' : amp);
+    L.chain = liveChain(ctx, ampNow());
     let prev = L.proc.node;
     for (const n of L.chain) { prev.connect(n); prev = n; }
     const room = AI().convolver(ctx, W.dsp.roomIR(ctx.sampleRate)), wet = ctx.createGain(); wet.gain.value = $('#au-room') && $('#au-room').checked ? 0.22 : 0;
     prev.connect(L.master); prev.connect(room); room.connect(wet); wet.connect(L.master);
     L.chain.push(room, wet);
+    updateMakeup();
   }
   function disconnect() {
     cancelAnimationFrame(L.raf);
     if (L.stream) L.stream.getTracks().forEach((t) => t.stop());
-    for (const n of [L.src, L.proc && L.proc.node, L.master, ...L.chain]) if (n) try { n.disconnect(); } catch {}
-    Object.assign(L, { stream: null, src: null, proc: null, master: null, chain: [], on: false });
+    for (const n of [L.src, L.proc && L.proc.node, L.master, L.limit, ...L.chain]) if (n) try { n.disconnect(); } catch {}
+    Object.assign(L, { stream: null, src: null, proc: null, master: null, limit: null, chain: [], on: false });
   }
   function setLive(on) {
     L.on = on;
     if (!L.proc) return;
     L.proc.post({ bypass: L.bypass || !L.model, model: on ? L.model : null });
-    L.master.gain.setTargetAtTime(on ? Math.pow(+($('#lv-vol') ? $('#lv-vol').value : 60) / 100, 2) * 0.6 : 0, AI().ac().currentTime, 0.02);
+    setVolume();
     pill();
   }
   function meter() {
     const tick = () => {
       const bar = $('#lv-meter'); if (!bar) { L.raf = requestAnimationFrame(tick); return; }
-      const db = 20 * Math.log10(L.peak + 1e-9), v = L.peak * L.inGain;
+      const db = 20 * Math.log10(L.peak + 1e-9);
       bar.style.width = Math.max(0, Math.min(100, ((db + 60) / 60) * 100)) + '%';
-      bar.classList.toggle('hot', db > -3);
-      $('#lv-level').textContent = L.peak < 1e-4 ? 'No signal yet: play a few notes.' : `${db.toFixed(0)} dBFS · about ${W.formatVolts(v)} at the pedal input${db > -3 ? ' · too hot, turn the interface gain down' : ''}`;
+      bar.classList.toggle('hot', db > -1);
+      const chName = L.ch === -2 ? 'both inputs' : `input ${L.ch + 1}`;
+      $('#lv-level').textContent = L.peak < 1e-4 ? 'Waiting for your guitar: play a few notes.'
+        : db > -1 ? 'Too loud: your interface is clipping. Turn its gain knob down a little.'
+        : db < -45 ? `Very quiet (${chName}). Turn your interface's gain knob up.`
+        : `Hearing your guitar on ${chName}. Level sets itself as you play.`;
       L.raf = requestAnimationFrame(tick);
     };
     L.raf = requestAnimationFrame(tick);
-  }
-  // calibration: the loudest strum in 4 seconds is set to the chosen guitar level
-  function calibrate() {
-    const target = +($('#au-level') ? $('#au-level').value : 0.3) * 1.5;
-    let max = 0; const t0 = performance.now();
-    const btn = $('#lv-cal'); btn.disabled = true;
-    const tick = () => {
-      max = Math.max(max, L.peak);
-      const left = 4 - (performance.now() - t0) / 1000;
-      if (left > 0) { btn.textContent = `Strum hard… ${left.toFixed(1)} s`; requestAnimationFrame(tick); return; }
-      btn.disabled = false; btn.textContent = 'Set my level';
-      if (max < 0.003) { note('No guitar heard. Check the interface input and its gain knob.', true); return; }
-      L.inGain = target / max;
-      try { localStorage.setItem('wamplame.inGain', String(L.inGain)); } catch {}
-      if (L.proc) L.proc.post({ inGain: L.inGain });
-      note(`Level set: your hardest strum is now about ${W.formatVolts(target)} at the pedal, like ${target > 1 ? 'hot' : 'typical'} pickups.`);
-    };
-    requestAnimationFrame(tick);
   }
   function startRecording() {
     L.recording = { chunks: [], len: 0, max: Math.round(AI().ac().sampleRate * 30) };
@@ -455,24 +493,23 @@
     S.file = data; S.fileName = 'My recording ' + new Date().toLocaleTimeString();
     const sel = $('#au-src'); if (sel) { sel.value = 'file'; sel.dispatchEvent(new Event('change')); }
     const fn = $('#au-file-name'); if (fn) fn.textContent = S.fileName;
-    note(`Recorded ${(data.length / R).toFixed(1)} s. It's now the guitar in Hear it: press Render for the exact sound through your circuit.`);
+    note(`Recorded ${(data.length / R).toFixed(1)} s. It's now the guitar in Hear it: press Render there for the exact sound.`);
   }
   function note(t, bad) { const m = $('#lv-msg'); if (m) { m.textContent = t; m.classList.toggle('bad', !!bad); } }
 
   const docKey = () => JSON.stringify({ p: W.app.doc.parts, w: W.app.doc.wires, pw: W.app.doc.power, c: W.app.doc.customPower, l: $('#au-level') ? $('#au-level').value : '' });
-  async function prepare() {
-    if (L.fitting) return;
+  // measure the circuit for live play (first time, or after it changed); progress shows on the big button
+  async function prepare(onProgress) {
+    if (L.fitting) return false;
     L.fitting = true; L.cancel = false;
-    $('#lv-fit').disabled = true;
     try {
-      const m = await fit(W.app.doc, +($('#au-level') ? $('#au-level').value : 0.3), (p) => note(`Measuring your circuit for live play… ${Math.round(p * 100)}%`), () => L.cancel);
+      const m = await fit(W.app.doc, level(), onProgress || (() => {}), () => L.cancel);
       L.model = m; L.modelKey = docKey();
       const pct = Math.round(m.match * 100);
-      note(`Live model ready: it matches the exact simulation ${pct}%${pct >= 90 ? ' (very close)' : pct >= 75 ? ' (close; Render for the exact sound)' : ' (rough: this circuit is hard to approximate, so use Render for the real thing)'}.`);
-      if (L.on) setLive(true);
-      updateButtons();
-    } catch (e) { note(e.message === 'cancelled' ? 'Cancelled.' : e.message, true); }
-    L.fitting = false; $('#lv-fit').disabled = false;
+      note(pct >= 90 ? `Sounds ${pct}% like the exact simulation.` : `Sounds about ${pct}% like the exact simulation: this circuit is hard to approximate live. For the exact sound, record a take (More options).`);
+      return true;
+    } catch (e) { note(e.message === 'cancelled' ? 'Cancelled.' : e.message, true); return false; }
+    finally { L.fitting = false; }
   }
   // a small indicator in the top bar while playing live, so it keeps going while you edit
   function pill() {
@@ -480,67 +517,105 @@
     if (!L.on) { if (el) el.remove(); return; }
     if (!el) { el = document.createElement('div'); el.id = 'live-pill'; el.className = 'live-pill'; $('.top .spacer').after(el); }
     const stale = L.model && L.modelKey !== docKey();
-    el.innerHTML = `<span class="dot"></span> Live guitar${L.bypass ? ' (pedal off)' : ''}${stale ? ' · <button data-lp="upd" title="The circuit changed; re-measure it for live play">update</button>' : ''} <button data-lp="byp" title="Switch the pedal on or off">${L.bypass ? 'pedal on' : 'pedal off'}</button> <button data-lp="stop" title="Stop live play">stop</button>`;
+    el.innerHTML = `<span class="dot"></span> Live guitar${L.bypass ? ' (pedal off)' : ''}${stale ? ' · <button data-lp="upd" title="The circuit changed; re-measure it for live play">update</button>' : ''} <button data-lp="byp" title="Switch the pedal on or off">${L.bypass ? 'turn pedal on' : 'turn pedal off'}</button> <button data-lp="stop" title="Stop live play">stop</button>`;
     el.onclick = (e) => {
       const b = e.target.closest('[data-lp]'); if (!b) return;
-      if (b.dataset.lp === 'stop') { setLive(false); pill(); if ($('#lv-live')) updateButtons(); }
-      else if (b.dataset.lp === 'byp') { L.bypass = !L.bypass; L.proc && L.proc.post({ bypass: L.bypass }); pill(); }
+      if (b.dataset.lp === 'stop') { setLive(false); updateButtons(); }
+      else if (b.dataset.lp === 'byp') { toggleBypass(); }
       else if (b.dataset.lp === 'upd') { quickUpdate(); }
     };
   }
+  function toggleBypass() { L.bypass = !L.bypass; if (L.proc) L.proc.post({ bypass: L.bypass || !L.model }); updateButtons(); }
   async function quickUpdate() {
     if (L.fitting) return;
-    L.fitting = true;
     const el = $('#live-pill'); if (el) el.innerHTML = '<span class="dot"></span> Live guitar · updating…';
-    try { L.model = await fit(W.app.doc, +($('#au-level') ? $('#au-level').value : 0.3), () => {}, () => false); L.modelKey = docKey(); if (L.on) setLive(true); }
-    catch (e) { W.app.status && W.app.status('Live update failed: ' + e.message); }
-    L.fitting = false; pill();
+    if (await prepare()) { if (L.on) setLive(true); }
+    updateButtons();
   }
   W.liveCircuitChanged = () => { if (L.on) pill(); };
   function updateButtons() {
     pill();
     if (!$('#lv-live')) return;
     const ok = !!L.proc;
-    $('#lv-cal').disabled = !ok; $('#lv-rec').disabled = !ok; $('#lv-live').disabled = !ok || !L.model; $('#lv-byp').disabled = !ok || !L.model;
-    $('#lv-live').textContent = L.on ? '■ Stop live play' : '▶ Play live through the pedal';
-    $('#lv-byp').textContent = L.bypass ? 'Pedal: OFF (bypassed)' : 'Pedal: ON';
+    $('#lv-s1').hidden = ok; $('#lv-s2').hidden = !ok;
+    $('#lv-playrow').hidden = !L.on;
+    const btn = $('#lv-live');
+    if (!L.fitting) btn.textContent = L.on ? '■ Stop' : '▶ Play through the pedal';
+    btn.classList.toggle('stop', L.on);
+    const byp = $('#lv-byp'); byp.textContent = L.bypass ? 'Pedal OFF' : 'Pedal ON'; byp.classList.toggle('on', !L.bypass);
     const stale = L.model && L.modelKey !== docKey();
-    $('#lv-fit').textContent = !L.model ? 'Prepare live mode' : stale ? 'The circuit changed: update live mode' : 'Update live mode';
+    $('#lv-upd').hidden = !stale;
+    $('#lv-rec').disabled = !ok;
+  }
+  async function liveButton() {
+    if (L.on) { setLive(false); updateButtons(); return; }
+    const btn = $('#lv-live');
+    if (!L.model || L.modelKey !== docKey()) {
+      btn.disabled = true;
+      const ok = await prepare((p) => { btn.textContent = `Getting the pedal ready… ${Math.round(p * 100)}%`; });
+      btn.disabled = false;
+      if (!ok) { updateButtons(); return; }
+    }
+    setLive(true); updateButtons();
   }
 
+  async function listDevices(sel) {
+    const cur = sel.value; sel.innerHTML = '<option value="">Default input</option>';
+    try { (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audioinput' && d.deviceId !== 'default').forEach((d, i) => { const o = document.createElement('option'); o.value = d.deviceId; o.textContent = d.label || `Input ${i + 1}`; sel.appendChild(o); }); } catch {}
+    try { sel.value = cur || localStorage.getItem('wamplame.inputDevice') || ''; } catch {}
+    if (sel.selectedIndex < 0) sel.value = '';
+  }
   async function open() {
+    const amps = AI().BUILTIN_AMPS;
     W.app.modal(`<h3>Play your own guitar</h3>
-      <p class="muted small">Plug your guitar into an audio interface (or any input) and wear headphones, or the speakers will feed back into the input.</p>
-      <ol class="guide">
-        <li><b>Connect</b>: <select id="lv-dev"><option value="">Default input</option></select> <select id="lv-ch"><option value="-1">Both channels</option><option value="0">Input 1 only</option><option value="1">Input 2 only</option></select> <button id="lv-connect" class="go">Connect</button></li>
-        <li><b>Check the level</b>: <div class="lv-meter"><div id="lv-meter"></div></div><span id="lv-level" class="muted small">Not connected.</span><br><button id="lv-cal" disabled>Set my level</button> <span class="muted small">Strum as hard as you play for 4 seconds.</span></li>
-        <li><b>Record a take</b> (exact sound): <button id="lv-rec" disabled>● Record a take</button> <span class="muted small">It becomes the guitar in Hear it; then press Render.</span></li>
-        <li><b>Play live</b> (approximate, instant): <button id="lv-fit">Prepare live mode</button> <button id="lv-live" disabled>▶ Play live through the pedal</button> <button id="lv-byp" disabled>Pedal: ON</button>
-          <label class="chk">Volume <input type="range" id="lv-vol" min="0" max="100" value="60"></label></li>
-      </ol>
+      <p class="muted lv-intro">Guitar → audio interface → this computer. Wear headphones. If your interface has a <i>direct monitor</i> switch, turn it off so you only hear the pedal.</p>
+      <div id="lv-s1" class="lv-step">
+        <label class="field"><span>Your audio interface</span><select id="lv-dev"></select></label>
+        <button id="lv-connect" class="lv-big">🎸 Connect my guitar</button>
+      </div>
+      <div id="lv-s2" class="lv-step" hidden>
+        <div class="lv-meter"><div id="lv-meter"></div></div>
+        <div id="lv-level" class="muted small">Waiting for your guitar: play a few notes.</div>
+        <button id="lv-live" class="lv-big">▶ Play through the pedal</button>
+        <div id="lv-playrow" class="lv-playrow" hidden>
+          <button id="lv-byp" class="lv-foot on" title="Switch the pedal on and off to compare">Pedal ON</button>
+          <label class="field"><span>Amp</span><select id="lv-amp">${Object.entries(amps).map(([k, a]) => `<option value="${k}">${a.name}</option>`).join('')}<option value="direct">No amp</option></select></label>
+          <label class="field lv-vol"><span>Volume</span><input type="range" id="lv-vol" min="0" max="100" value="60"></label>
+        </div>
+        <button id="lv-upd" class="lv-link" hidden>The circuit changed: update the live sound</button>
+      </div>
       <p id="lv-msg" class="small au-msg"></p>
-      <p class="note">Live mode uses a fast stand-in for your circuit, measured from the exact simulation; the match is shown when it's ready. The amp and room settings from Hear it apply. Recording plus Render always gives the exact sound.</p>`);
+      <details class="lv-more"><summary>More options</summary>
+        <label class="field"><span>Which input</span><select id="lv-ch"><option value="-1">Automatic (the one your guitar is on)</option><option value="0">Input 1</option><option value="1">Input 2</option><option value="-2">Mix both</option></select></label>
+        <p><button id="lv-reset">Reset my level</button> <span class="muted small">if it got set too low by one loud bang.</span></p>
+        <p><button id="lv-rec" disabled>● Record a take</button> <span class="muted small">For the exact sound: it becomes the guitar in Hear it, then press Render there.</span></p>
+        <p><button id="lv-other">Use a different interface</button></p>
+        <p class="note">Live play uses a fast stand-in for your circuit, measured from the exact simulation, so you can play with no waiting. Delay is usually 10–30 ms plus your interface.</p>
+      </details>`);
     $('#modal .modal-box').classList.add('wide');
-    try { (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audioinput').forEach((d, i) => { const o = document.createElement('option'); o.value = d.deviceId; o.textContent = d.label || `Input ${i + 1}`; $('#lv-dev').appendChild(o); }); } catch {}
+    await listDevices($('#lv-dev'));
+    $('#lv-amp').value = ampNow();
     $('#lv-connect').addEventListener('click', async () => {
+      const btn = $('#lv-connect'); btn.disabled = true; btn.textContent = 'Connecting…';
       try {
         const kind = await connect($('#lv-dev').value);
-        note(`Connected${kind === 'script' ? ' (compatibility mode: a little more delay)' : ''}. Latency about ${Math.round((AI().ac().baseLatency + (AI().ac().outputLatency || 0)) * 1000) || 10} ms plus your interface.`);
-        // device names appear only after permission
-        const sel = $('#lv-dev'); const cur = sel.value; sel.innerHTML = '<option value="">Default input</option>';
-        (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audioinput').forEach((d, i) => { const o = document.createElement('option'); o.value = d.deviceId; o.textContent = d.label || `Input ${i + 1}`; sel.appendChild(o); });
-        sel.value = cur;
+        try { localStorage.setItem('wamplame.inputDevice', $('#lv-dev').value); } catch {}
+        note(kind === 'script' ? 'Connected (compatibility mode: a little more delay).' : '');
       } catch (e) { note("Couldn't open the input: " + e.message + '. Allow microphone access when the browser asks.', true); }
+      btn.disabled = false; btn.textContent = '🎸 Connect my guitar';
       updateButtons();
     });
+    $('#lv-live').addEventListener('click', liveButton);
+    $('#lv-byp').addEventListener('click', toggleBypass);
+    $('#lv-upd').addEventListener('click', quickUpdate);
+    // one amp setting for both Hear it and live play: changing it here changes it there too
+    $('#lv-amp').addEventListener('change', () => { const a = $('#au-amp'); if (a) { a.value = $('#lv-amp').value; a.dispatchEvent(new Event('change')); } else { L.amp = $('#lv-amp').value; rebuildChain(); } });
+    $('#lv-vol').addEventListener('input', setVolume);
     $('#lv-ch').addEventListener('change', () => L.proc && L.proc.post({ ch: +$('#lv-ch').value }));
-    $('#lv-cal').addEventListener('click', calibrate);
+    $('#lv-reset').addEventListener('click', resetLevel);
     $('#lv-rec').addEventListener('click', () => (L.recording ? stopRecording() : startRecording()));
-    $('#lv-fit').addEventListener('click', prepare);
-    $('#lv-live').addEventListener('click', () => { if (!L.on && L.modelKey !== docKey()) note('The circuit changed since live mode was prepared; press Update live mode for an accurate sound.'); setLive(!L.on); updateButtons(); });
-    $('#lv-byp').addEventListener('click', () => { L.bypass = !L.bypass; if (L.proc) L.proc.post({ bypass: L.bypass }); updateButtons(); });
-    $('#lv-vol').addEventListener('input', () => { if (L.on && L.master) L.master.gain.value = Math.pow(+$('#lv-vol').value / 100, 2) * 0.6; });
-    if (L.proc) { $('#lv-level').textContent = ''; meter(); }
+    $('#lv-other').addEventListener('click', async () => { setLive(false); disconnect(); await listDevices($('#lv-dev')); updateButtons(); note(''); });
+    if (L.proc) meter();
     updateButtons();
   }
   W.openGuitar = open;
@@ -549,7 +624,7 @@
     const P = new Function('AudioWorkletProcessor', 'registerProcessor', PROC + '; return WamplameLive;')(class { constructor() { this.port = { postMessage() {} }; } }, () => {});
     const p = new P(); p.setModel(model); p.inGain = 1;
     const y = new Float32Array(x.length);
-    for (let s = 0; s < x.length; s += 128) { const inb = x.slice(s, s + 128), ob = new Float32Array(inb.length); p.process([[inb]], [[ob]]); for (let i = 0; i < ob.length; i++) y[s + i] = ob[i] * 2; }
+    for (let s = 0; s < x.length; s += 128) { const inb = x.slice(s, s + 128), ob = new Float32Array(inb.length); p.process([[inb]], [[ob]]); for (let i = 0; i < ob.length; i++) y[s + i] = ob[i]; }
     return y;
   };
   W.liveRebuildChain = () => rebuildChain();
