@@ -53,6 +53,13 @@ Global namespace `W`. ngspice via `vendor/eecircuit-engine.umd.js` (patched, see
    file, KiCad), per-slot knobs, shared clip/amp; synced playback with instant switching and
    loudness matching; live spectrum (AnalyserNode), Welch average spectrum, spectrogram,
    harmonics of a pure test note (THD), .ac response overlay.
+9. DONE: help (`js/help.js`): tooltips on every control (TIPS/CMD_TIPS/PART_TIPS, applied via a
+   MutationObserver), Help menu (quick start, reference, tour, shortcuts), first-run welcome
+   (localStorage `wamplame.welcomed`), guided tour, and 8 build-along tutorials over the starters
+   (steps list part names; wires come from pruning dangling wires; `W.tutorialStepDoc`).
+   Starters now 8 incl. op-amp hard-clip distortion, treble booster, high-gain metal distortion
+   (Metal-Zone-style recipe, original values) and dual-peak heavy distortion (HM-2-style recipe:
+   resonant L-C peaks at ~120 Hz / ~1.2 kHz, Q ~1.6). Brand names are not used in the app.
 
 ## Testing
 No test runner in the repo. Checks used during development (run with Node + the
@@ -62,4 +69,7 @@ identical DC and AC results; `W.verifyLayout` passes for every starter and the F
 KiCad: real KiCad-saved test schematics (kicad-sch-api reference projects) import correctly;
 synthetic schematics with every rotation/mirror under all 8 conventions (40 cases) give the
 intended netlist; .kicad_pcb generated from the starters imports with identical AC results.
+Tutorials: every step list covers each starter part exactly once and the final step reproduces
+all wires. UI tests must set localStorage `wamplame.welcomed` = 1 (addInitScript) or the welcome
+box blocks clicks.
 (Schematic-from-picture dropped: it needs a paid AI service.)

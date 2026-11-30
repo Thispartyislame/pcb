@@ -6,6 +6,10 @@ No accounts, no limits, no paid features.
 
 ## Use it
 
+New here? Open **Help → Tutorials** to build a classic pedal step by step, or **Help → Take the
+tour**. Hover anything for a tip.
+
+
 Double-click `index.html`. It opens in your browser and works offline; nothing to install.
 Your circuit is saved in the browser automatically; use **File → Save file** to keep a copy.
 
@@ -35,8 +39,11 @@ Your circuit is saved in the browser automatically; use **File → Save file** t
   spectrogram, harmonics of a test note, and frequency response.
 - **Tools → Circuit calculators** (`C`): dividers, filters, op-amp gain, transistor and JFET bias,
   LED resistor and more. Results can be applied to the selected part.
-- **Starter circuits** (top of the left panel): a TS-style overdrive, a two-transistor fuzz, a JFET
-  booster and a transistor booster.
+- **Starter circuits** (top of the left panel): transistor booster, treble booster, JFET booster,
+  two-transistor fuzz, TS-style overdrive, op-amp hard-clipping distortion, a high-gain metal
+  distortion and a dual-peak "chainsaw" heavy distortion. They are original drawings of classic,
+  widely published circuit ideas with generic names; the two metal ones follow the well-known
+  recipes of famous pedals with original values, not factory schematics.
 - **Circuit blocks** (left panel): finished stages such as buffers, gain stages, clipping and tone
   controls. Click one then click the drawing, or drag it in. Select part of your own drawing and
   use **Edit → Save selection as a block** to keep it under **My blocks**, which you can export
@@ -61,6 +68,7 @@ the BSD-licensed ngspice).
 | `js/layout.js` | Stripboard and breadboard layouts, build sheets, layout checker |
 | `js/kicad.js` | KiCad schematic and board import |
 | `js/compare.js` | Compare view: A/B listening, spectrum, spectrogram, harmonics |
+| `js/help.js` | Tooltips, guides, tour, tutorials |
 | `js/blocks.js` | Circuit blocks (with their intended connections for checking) |
 | `js/plots.js` | Frequency-response and waveform graphs |
 | `js/calculators.js` | Circuit calculators |

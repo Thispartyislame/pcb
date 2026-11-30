@@ -198,28 +198,29 @@
       if (k === 'dip' || k === 'dip28') {
         const half = k === 'dip' ? 4 : 14;
         const c0 = col;
-        const holes = [];
+        col = c0 + half + 1; // reserve the chip's columns before any net gets a new column
+        const holes = [], pending = [];
         for (let i = 0; i < half; i++) {
           const top = { col: c0 + i, half: 'top', net: null, free: ['e', 'd', 'c', 'b', 'a'] };
           const bot = { col: c0 + i, half: 'bot', net: null, free: ['f', 'g', 'h', 'i', 'j'] };
           nodes.push(top, bot);
           holes.push({ col: c0 + i, row: bot.free.shift(), pad: i + 1 }, { col: c0 + i, row: top.free.shift(), pad: 2 * half - i });
-          attach(bot, pin(i + 1));
-          attach(top, pin(2 * half - i));
+          pending.push([bot, pin(i + 1)], [top, pin(2 * half - i)]);
         }
-        col = c0 + half + 1;
+        for (const [nd, n] of pending) attach(nd, n);
         parts.push({ ref: x.ref, label: short(x), kind: 'dip', holes, desc: x.desc });
         if (k === 'dip28') notes.push(`${x.ref} (FV-1) is surface-mount: mount it on a SOIC-28 to DIP-28 adapter to use it on a breadboard.`);
       } else if (k === 'to92') {
         const c0 = col;
-        const holes = [];
+        col = c0 + 4; // reserve the transistor's columns first
+        const holes = [], pending = [];
         [1, 2, 3].forEach((pad, i) => {
           const nd = { col: c0 + i, half: 'bot', net: null, free: ['j', 'i', 'h', 'g', 'f'] };
           nodes.push(nd);
           holes.push({ col: c0 + i, row: nd.free.shift(), pad });
-          attach(nd, pin(pad));
+          pending.push([nd, pin(pad)]);
         });
-        col = c0 + 4;
+        for (const [nd, n] of pending) attach(nd, n);
         parts.push({ ref: x.ref, label: short(x), kind: 'to92', holes, desc: x.desc });
       } else if (k === 'axial') {
         const [n1, n2] = [x.pins[0][1], x.pins[1][1]];

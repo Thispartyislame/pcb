@@ -308,3 +308,20 @@ main { display: grid; grid-template-columns: 190px 1fr 300px; min-height: 0; }
 .cmp-sw { margin-right: 4px; border-left: 4px solid var(--c) !important; }
 .cmp-sw.on { background: var(--c) !important; color: #111; font-weight: 700; }
 @media (max-width: 900px) { .cmp-body { grid-template-columns: 1fr; } .cmp-side { max-height: 45vh; } }
+
+/* help, tour, tutorials */
+.guide { padding-left: 20px; line-height: 1.55; }
+.guide li { margin-bottom: 5px; }
+.modal-box h4 { margin: 14px 0 4px; }
+.tour-ring { position: fixed; z-index: 60; border: 2px solid var(--accent); border-radius: 8px; box-shadow: 0 0 0 9999px rgba(0,0,0,.45); pointer-events: none; transition: all .2s; }
+.tour-tip { position: fixed; z-index: 61; width: 300px; background: var(--panel); border: 1px solid var(--accent); border-radius: 10px; padding: 12px 14px; box-shadow: 0 10px 40px rgba(0,0,0,.5); }
+.tour-tip p { margin: 6px 0 10px; }
+.tour-tip .row-btns button, .tut-card .row-btns button { background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 5px 12px; }
+.tour-tip .row-btns button.go, .tut-card .row-btns button.go { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 700; }
+.tut-card { position: absolute; left: 10px; top: 10px; width: min(380px, calc(100% - 20px)); max-height: calc(100% - 70px); overflow: auto; z-index: 6;
+  background: var(--panel); border: 1px solid var(--accent); border-radius: 10px; padding: 12px 14px; box-shadow: 0 8px 30px rgba(0,0,0,.35); }
+.tut-card h3 { margin: 4px 0 6px; font-size: 15px; }
+.tut-card p, .tut-card li { line-height: 1.5; }
+.tut-card ul { padding-left: 18px; }
+.tut-nav { margin-top: 10px; }
+.card span + span { margin-top: -2px; }

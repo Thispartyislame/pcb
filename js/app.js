@@ -1002,6 +1002,17 @@
       setTimeout(() => window.print(), 50);
     });
   }
+  A.modal = (html) => modal(html);
+  A.runNow = () => run();
+  // tutorials: show a partly built circuit with the newest parts selected
+  A.tutorialShow = (doc, addedIds) => {
+    A.doc = Object.assign(blankDoc(), JSON.parse(JSON.stringify(doc)));
+    A.doc.nextId = 1 + Math.max(0, ...A.doc.parts.map((p) => +String(p.id).slice(1) || 0), ...A.doc.wires.map((w) => +String(w.id).slice(1) || 0));
+    A.sel = new Set(addedIds); A.results = null; A.stale = true; A.undo = []; A.redo = [];
+    changed({ noRun: true });
+    fit();
+    if (A.hasRun && $('#live').checked) run();
+  };
   A.loadExternal = (doc) => { checkpoint(); loadDoc(JSON.parse(JSON.stringify(doc)), { keepUndo: true }); run(); };
 
   // ---------------- tracing over a picture ----------------
@@ -1144,6 +1155,10 @@
     importKicad: () => $('#kicad-in').click(),
     trace: openTrace,
     compare: () => W.openCompare(),
+    quickstart: () => W.helpCmd.quickstart(),
+    reference: () => W.helpCmd.reference(),
+    tour: () => W.helpCmd.tour(),
+    tutorials: () => W.helpCmd.tutorials(),
     stripboard: () => showLayout('stripboard'),
     breadboard: () => showLayout('breadboard'),
     starters: () => {
@@ -1332,6 +1347,7 @@
   A.doc = blankDoc();
   renderPalette();
   W.audioInit();
+  W.helpInit();
   let saved = null;
   try { saved = JSON.parse(localStorage.getItem(STORE) || 'null'); } catch {}
   requestAnimationFrame(() => {
