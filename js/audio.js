@@ -12,10 +12,17 @@
     const N = rate / f, n = Math.floor(N), frac = N - n;
     const len = n + 2;
     const buf = new Float32Array(len);
-    // excitation: noise, softened for a darker attack
+    // excitation: the string's shape when the pick lets go (a triangle peaking at the pick
+    // point) plus a little noise for the pick scrape, softened for palm mutes
     let lp = 0;
     const soft = o.mute ? 0.25 : o.bright ?? 0.55;
-    for (let i = 0; i < len; i++) { lp += soft * ((Math.random() * 2 - 1) - lp); buf[i] = lp; }
+    const pk = Math.max(2, Math.round(len * (o.pick ?? 0.13)));
+    for (let i = 0; i < len; i++) {
+      const tri = i < pk ? i / pk : (len - i) / (len - pk);
+      lp += soft * ((Math.random() * 2 - 1) - lp);
+      buf[i] = 0.8 * (tri - 0.5) + 0.35 * lp;
+    }
+    amp *= 0.85 + 0.3 * Math.random(); // players never hit two notes exactly the same
     const decay = o.mute ? 0.93 : o.decay ?? 0.9975;
     const start = Math.floor(t0 * rate), total = Math.floor((dur + (o.mute ? 0.05 : 0.12)) * rate);
     const relAt = Math.floor(dur * rate);
@@ -115,6 +122,12 @@
     const c = CLIPS.find((x) => x.id === id);
     const out = new Float32Array(Math.ceil(c.secs * RATE));
     c.make(out, RATE);
+    // a magnetic pickup: resonant peak from its coil and cable, rolling off above it
+    const D = W.dsp;
+    D.filter(out, D.biquad('highpass', 75, 0.7, RATE));
+    D.filter(out, D.biquad('peaking', 3200, 1.4, RATE, 5));
+    D.filter(out, D.biquad('lowpass', 5500, 0.6, RATE));
+    D.filter(out, D.biquad('peaking', 220, 1, RATE, 1.5));
     return normalize(out);
   }
   function normalize(a) {
@@ -199,16 +212,37 @@
       shape: (g, bias) => { const x = oc.createWaveShaper(); x.curve = curve(g, bias); x.oversample = '4x'; return x; },
       hp: (f) => biq('highpass', f), lp: (f) => biq('lowpass', f),
       peak: (f, g, q) => biq('peaking', f, g, q), shelf: (t, f, g) => biq(t, f, g),
-      cab: () => [biq('highpass', 75, 0, 0.8), biq('peaking', 120, 3, 1), biq('peaking', 450, -3, 1), biq('peaking', 2300, 3, 1.3), biq('lowpass', 4800, 0, 0.9), biq('lowpass', 6500, 0, 0.7)],
+      cab: () => [convolver(oc, W.dsp.cabIR(RATE))],
     };
     const nodes = [n.gain(Math.pow(10, trimDb / 20)), ...BUILTIN_AMPS[type].chain(n)];
     let prev = src; for (const x of nodes) { prev.connect(x); prev = x; }
     prev.connect(oc.destination); src.start();
     return (await oc.startRendering()).getChannelData(0).slice();
   }
-  async function runAmp(amp, volts, trimDb, onProgress, isCancelled) {
-    if (amp === 'direct') { const g = 0.5 * Math.pow(10, trimDb / 20); return volts.map((v) => v * g); }
-    if (BUILTIN_AMPS[amp]) return runBuiltin(amp, volts, trimDb);
+  function convolver(ctx, ir) {
+    const c = ctx.createConvolver(); c.normalize = false;
+    const b = ctx.createBuffer(1, ir.length, ctx.sampleRate); b.copyToChannel(ir, 0);
+    c.buffer = b; return c;
+  }
+  // speaker cabinet and/or a small room, applied after the amp
+  async function finish(y, { cab, room }) {
+    if (!cab && !room) return y;
+    const oc = new OfflineAudioContext(1, y.length, RATE);
+    const b = oc.createBuffer(1, y.length, RATE); b.copyToChannel(y, 0);
+    const src = oc.createBufferSource(); src.buffer = b;
+    let node = src;
+    if (cab) { const c = convolver(oc, W.dsp.cabIR(RATE)); node.connect(c); node = c; }
+    if (room) {
+      const r = convolver(oc, W.dsp.roomIR(RATE)), wet = oc.createGain(); wet.gain.value = 0.22;
+      node.connect(oc.destination); node.connect(r); r.connect(wet); wet.connect(oc.destination);
+    } else node.connect(oc.destination);
+    src.start();
+    return (await oc.startRendering()).getChannelData(0).slice();
+  }
+  async function runAmp(amp, volts, trimDb, onProgress, isCancelled, opts = {}) {
+    const room = opts.room ?? (document.querySelector('#au-room') ? document.querySelector('#au-room').checked : true);
+    if (amp === 'direct') { const g = 0.5 * Math.pow(10, trimDb / 20); return finish(volts.map((v) => v * g), { room }); }
+    if (BUILTIN_AMPS[amp]) return finish(await runBuiltin(amp, volts, trimDb), { room });
     const m = S.nam;
     if (!m) throw new Error('Load a .nam amp model first.');
     // calibrate: the model's input level if it states one, else 1 V peak = 0 dBFS
@@ -217,7 +251,8 @@
     let x = volts.map((v) => v * g);
     x = await resample(x, RATE, m.rate);
     const y = await m.process(x, onProgress, isCancelled);
-    return resample(y, m.rate, RATE);
+    const cab = opts.cab ?? (document.querySelector('#au-cab') ? document.querySelector('#au-cab').checked : true);
+    return finish(await resample(y, m.rate, RATE), { cab, room });
   }
 
   // ---------------- WAV ----------------
@@ -238,17 +273,20 @@
   function panelHtml() {
     return `<h4 class="au-h">Hear it</h4>
       <p class="muted small au-p">Play a guitar through your circuit and an amp.</p>
+      <button id="au-guitar" class="au-guitar">🎸 Plug in your own guitar</button>
       <label class="field"><span>1. Guitar</span><select id="au-src">${CLIPS.map((c) => `<option value="${c.id}">${W.esc(c.name)}</option>`).join('')}<option value="file">Your own recording…</option></select></label>
       <div id="au-file-row" class="au-file" hidden><button id="au-file-btn">Choose audio file</button><span id="au-file-name" class="muted small"></span></div>
       <input type="file" id="au-file" accept="audio/*,.wav,.mp3,.m4a,.flac,.ogg" hidden>
       <label class="field"><span>Guitar level</span><select id="au-level">
         <option value="0.1">Soft single-coil (100 mV peaks)</option><option value="0.3" selected>Humbucker (300 mV peaks)</option><option value="1">Hot pickups, hard playing (1 V peaks)</option></select></label>
-      <label class="field"><span>2. Amp</span><select id="au-amp"><option value="direct">No amp (straight out)</option>
-        ${Object.entries(BUILTIN_AMPS).map(([k, a]) => `<option value="${k}">${a.name}</option>`).join('')}<option value="nam">Your amp model (.nam)</option></select></label>
+      <label class="field"><span>2. Amp</span><select id="au-amp">
+        ${Object.entries(BUILTIN_AMPS).map(([k, a]) => `<option value="${k}"${k === 'clean' ? ' selected' : ''}>${a.name}</option>`).join('')}<option value="direct">No amp (raw pedal output, sounds harsh)</option><option value="nam">Your amp model (.nam)</option></select></label>
       <div id="au-nam-row" class="au-file" hidden><button id="au-nam-btn">Load .nam file</button><span id="au-nam-name" class="muted small"></span></div>
+      <div id="au-cab-row" hidden><label class="chk"><input type="checkbox" id="au-cab" checked> Add a speaker cabinet (turn off if your model already includes one)</label></div>
+      <label class="chk au-room"><input type="checkbox" id="au-room" checked> Room sound (a little natural space)</label>
       <input type="file" id="au-nam" accept=".nam,.json" hidden>
       <label class="field"><span>Amp input level <b id="au-trim-v">0 dB</b></span><div class="knob"><input type="range" id="au-trim" min="-24" max="24" step="1" value="0"></div></label>
-      <label class="field"><span>Quality</span><select id="au-q"><option value="fast">Fast (simulates at 24 kHz)</option><option value="best">Best (simulates at 48 kHz, slower)</option></select></label>
+      <label class="field"><span>Quality</span><select id="au-q"><option value="best" selected>Best (48 kHz, recommended)</option><option value="fast">Fast (24 kHz, quicker but harsher on distortion)</option></select></label>
       <div class="row-btns"><button id="au-render" class="go">3. Render</button><button id="au-cancel" hidden>Cancel</button></div>
       <div class="au-prog" id="au-prog" hidden><div id="au-bar"></div></div>
       <div id="au-msg" class="small au-msg"></div>
@@ -267,7 +305,7 @@
   }
   const docKey = () => JSON.stringify({ p: W.app.doc.parts, w: W.app.doc.wires, pw: W.app.doc.power, c: W.app.doc.customPower });
   const srcKey = () => [$('#au-src').value, $('#au-src').value === 'file' ? S.fileName : '', $('#au-level').value, $('#au-q').value].join('|');
-  const ampKey = () => [$('#au-amp').value, $('#au-trim').value, S.nam ? S.nam.name : ''].join('|');
+  const ampKey = () => [$('#au-amp').value, $('#au-trim').value, S.nam ? S.nam.name : '', $('#au-room').checked, $('#au-cab').checked].join('|');
 
   async function getInput() {
     const lvl = +$('#au-level').value;
@@ -298,6 +336,7 @@
       progress(0.99, amp === 'nam' ? 'Running the amp model…' : 'Running the amp…');
       S.result = await runAmp(amp, S.circuitOut, trim, (f) => progress(f, `Running the amp model… ${Math.round(f * 100)}%`), cancelled);
       S.ampKey = ampKey();
+      S.norm = 0.1 / Math.max(1e-6, W.dsp.rms(S.result)); // about -20 dBFS; the dry version gets the same gain
       const secs = ((performance.now() - t0) / 1000).toFixed(1);
       let peak = 0; for (const v of S.circuitOut) peak = Math.max(peak, Math.abs(v));
       msg(`Done in ${secs} s. The pedal's output peaks at ${W.formatVolts(peak)}.`);
@@ -329,7 +368,7 @@
     if (c.state === 'suspended') await c.resume();
     const b = c.createBuffer(1, data.length, RATE); b.copyToChannel(data, 0);
     const src = c.createBufferSource(); src.buffer = b; src.loop = $('#au-loop').checked;
-    const g = c.createGain(); g.gain.value = Math.pow(+$('#au-vol').value / 100, 2);
+    const g = c.createGain(); g.gain.value = Math.pow(+$('#au-vol').value / 100, 2) * (S.norm || 1);
     const lim = c.createDynamicsCompressor();
     lim.threshold.value = -3; lim.knee.value = 0; lim.ratio.value = 20; lim.attack.value = 0.002; lim.release.value = 0.1;
     src.connect(g).connect(lim).connect(c.destination);
@@ -341,6 +380,7 @@
   function stop() { if (S.playing) { try { S.playing.src.stop(); } catch {} S.playing = null; } }
 
   function markStale() {
+    if (W.liveCircuitChanged) W.liveCircuitChanged();
     if (!S.result) return;
     if (S.key && S.key !== docKey() + '#' + srcKey()) msg('The circuit has changed since the last render. Press Render to hear it.');
   }
@@ -365,7 +405,7 @@
       } catch (err) { msg("That audio file couldn't be read: " + err.message, true); }
       e.target.value = '';
     });
-    $('#au-amp').addEventListener('change', () => { $('#au-nam-row').hidden = $('#au-amp').value !== 'nam'; });
+    $('#au-amp').addEventListener('change', () => { $('#au-nam-row').hidden = $('#au-cab-row').hidden = $('#au-amp').value !== 'nam'; W.liveRebuildChain && W.liveRebuildChain(); });
     $('#au-nam-btn').addEventListener('click', () => $('#au-nam').click());
     $('#au-nam').addEventListener('change', async (e) => {
       const f = e.target.files[0]; if (!f) return;
@@ -390,11 +430,13 @@
     $('#au-dry').addEventListener('click', () => play('dry'));
     $('#au-stop').addEventListener('click', stop);
     $('#au-loop').addEventListener('change', () => { if (S.playing) S.playing.src.loop = $('#au-loop').checked; });
-    $('#au-vol').addEventListener('input', () => { if (S.playing) S.playing.g.gain.value = Math.pow(+$('#au-vol').value / 100, 2); });
+    $('#au-vol').addEventListener('input', () => { if (S.playing) S.playing.g.gain.value = Math.pow(+$('#au-vol').value / 100, 2) * (S.norm || 1); });
+    $('#au-room').addEventListener('change', () => { msg('Press Render to hear the change.'); W.liveRebuildChain && W.liveRebuildChain(); });
+    $('#au-guitar').addEventListener('click', () => W.openGuitar());
     $('#au-wav').addEventListener('click', () => {
       if (!S.result) return;
-      const peak = S.result.reduce((m, v) => Math.max(m, Math.abs(v)), 0) || 1;
-      const scaled = peak > 0.98 ? S.result.map((v) => (v / peak) * 0.98) : S.result;
+      const k = (S.norm || 1) * 2, peak = S.result.reduce((m, v) => Math.max(m, Math.abs(v * k)), 0) || 1;
+      const scaled = S.result.map((v) => (v * k) / Math.max(1, peak / 0.98));
       const a = document.createElement('a');
       a.href = URL.createObjectURL(wav(scaled, RATE));
       a.download = (W.app.doc.name || 'circuit').replace(/[^\w\- ]+/g, '').trim() + ' - ' + $('#au-src').selectedOptions[0].textContent.replace(/[^\w\- ]+/g, '').trim() + '.wav';
@@ -403,5 +445,5 @@
     });
   }
   W.audioInit = init;
-  W.audioInternals = { makeClip, runAmp, wav, decodeFile, resample, normalize, ac, BUILTIN_AMPS, RATE };
+  W.audioInternals = { makeClip, runAmp, wav, decodeFile, resample, normalize, ac, BUILTIN_AMPS, RATE, convolver, curve, S };
 })();

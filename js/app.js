@@ -832,6 +832,7 @@
   // knob drags re-run quickly without rebuilding the panel (so the slider keeps focus)
   function knobChanged() {
     A.stale = true;
+    if (W.audioCircuitChanged) W.audioCircuitChanged();
     render();
     try { localStorage.setItem(STORE, JSON.stringify(A.doc)); } catch {}
     if (A.hasRun && $('#live').checked) { clearTimeout(liveT); liveT = setTimeout(run, 30); }
@@ -1003,6 +1004,7 @@
     });
   }
   A.modal = (html) => modal(html);
+  A.status = (t) => status(t);
   A.runNow = () => run();
   // tutorials: show a partly built circuit with the newest parts selected
   A.tutorialShow = (doc, addedIds) => {
