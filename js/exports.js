@@ -316,6 +316,19 @@
           warnings.push(`"${name}" (${k}) isn't a part type Wamplame can import; it was left out.`);
       }
     }
+    // output: a node called out/vout gets an output jack
+    const allNodes = new Set(items.flatMap((i) => Object.values(i.nodes)));
+    const outNode = [...allNodes].find((n) => /^v?out$/i.test(n));
+    if (outNode) items.push({ type: 'output', name: 'J_OUT', nodes: { i: outNode }, props: {} });
+    else warnings.push('No node called "out" was found, so no output jack was added.');
+
+    if (!items.length) throw new Error('no parts were found in it');
+    return { doc: W.itemsToDoc(items, supplies), warnings };
+  };
+
+  // Build a drawing from parts + their nets: parts packed left to right, each pin joined to its
+  // net by a short lead and a net tag (or ground / supply rail). supplies: {net: volts}.
+  W.itemsToDoc = function (items, supplies = {}, name = 'Imported circuit') {
     // power: choose supply from the sources found
     const vs = Object.values(supplies);
     let power = '9V', customPower = '';
@@ -325,12 +338,6 @@
       if (match) power = match[0]; else { power = 'Custom'; customPower = set.join(', '); }
     }
     const railName = (v) => (v > 0 ? '+' : '') + v;
-    // output: a node called out/vout gets an output jack
-    const allNodes = new Set(items.flatMap((i) => Object.values(i.nodes)));
-    const outNode = [...allNodes].find((n) => /^v?out$/i.test(n));
-    if (outNode) items.push({ type: 'output', name: 'J_OUT', nodes: { i: outNode }, props: {} });
-    else warnings.push('No node called "out" was found, so no output jack was added.');
-
     // layout: grid, every pin gets a short lead and a net tag / ground / rail
     const parts = [], wires = [];
     // pack left to right by each part's real size (plus room for leads and tags), wrapping rows
@@ -361,9 +368,8 @@
         else parts.push(['tag', 'T', ex, ey, dx < 0 ? 2 : 0, { tag: nd }]);
       }
     });
-    if (!items.length) throw new Error('no parts were found in it');
-    const doc = W.makeDoc('Imported circuit', power, parts, wires);
+    const doc = W.makeDoc(name, power, parts, wires);
     doc.customPower = customPower;
-    return { doc, warnings };
+    return doc;
   };
 })();

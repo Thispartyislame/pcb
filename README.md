@@ -26,6 +26,13 @@ Your circuit is saved in the browser automatically; use **File → Save file** t
   netlist back in (in LTspice: View → SPICE Netlist, then save it).
 - **Export → Stripboard / Breadboard layout**: an automatic, checked layout with a printable
   build sheet (track cuts, wire links or jumpers, where every part goes, off-board wiring).
+- **File → Open KiCad schematic or board**: brings in a `.kicad_sch` (keeping KiCad's layout
+  when it can be reproduced exactly) or a `.kicad_pcb` (connections from the board's nets).
+- **File → Trace over a schematic picture**: put a photo or screenshot of a schematic behind the
+  drawing (fade, size, move) and draw over it.
+- **Compare** (header button): run 2–4 circuits through the same guitar and amp, switch between
+  them while playing (keys 1–4), with loudness matching, live and average spectrum,
+  spectrogram, harmonics of a test note, and frequency response.
 - **Tools → Circuit calculators** (`C`): dividers, filters, op-amp gain, transistor and JFET bias,
   LED resistor and more. Results can be applied to the selected part.
 - **Starter circuits** (top of the left panel): a TS-style overdrive, a two-transistor fuzz, a JFET
@@ -52,6 +59,8 @@ the BSD-licensed ngspice).
 | `js/chips.js` | FV-1, EEPROM, regulator, crystal, on/off switch |
 | `js/exports.js` | Parts list, KiCad/SPICE export, printing, SPICE/LTspice import |
 | `js/layout.js` | Stripboard and breadboard layouts, build sheets, layout checker |
+| `js/kicad.js` | KiCad schematic and board import |
+| `js/compare.js` | Compare view: A/B listening, spectrum, spectrogram, harmonics |
 | `js/blocks.js` | Circuit blocks (with their intended connections for checking) |
 | `js/plots.js` | Frequency-response and waveform graphs |
 | `js/calculators.js` | Circuit calculators |

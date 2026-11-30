@@ -21,7 +21,9 @@
           <button data-cmd="starters">Starter circuits…</button>
           <div id="examples" class="menu-sub"></div>
           <hr>
+          <button data-cmd="importKicad">Open KiCad schematic or board…</button>
           <button data-cmd="importSpice">Open LTspice / SPICE netlist…</button>
+          <button data-cmd="trace">Trace over a schematic picture…</button>
           <button data-cmd="netlist">Show netlist</button>
         </div>
       </div>
@@ -58,6 +60,7 @@
       <div class="menu"><button class="menu-btn">Tools</button>
         <div class="menu-list">
           <button data-cmd="calcs">Circuit calculators <kbd>C</kbd></button>
+          <button data-cmd="compare">Compare circuits (A/B, spectrum, harmonics)</button>
         </div>
       </div>
       <div class="menu"><button class="menu-btn">View</button>
@@ -77,6 +80,7 @@
       <input id="custom-power" class="custom-power" placeholder="e.g. 24, 12, -12" hidden>
     </label>
     <label class="live" title="Re-run automatically after every change"><input type="checkbox" id="live" checked> Live</label>
+    <button data-cmd="compare" class="hdr-btn" title="Compare circuits: listen A/B, spectrum, harmonics">Compare</button>
     <button id="run" class="run">▶ Run</button>
   </header>
 
@@ -91,6 +95,7 @@
           </pattern>
         </defs>
         <g id="view">
+          <g id="l-trace"></g>
           <rect id="grid-rect" x="-5000" y="-5000" width="10000" height="10000" fill="url(#grid)"/>
           <g id="l-wires"></g>
           <g id="l-parts"></g>
@@ -145,6 +150,8 @@
   <input type="file" id="file-in" accept=".json,.wamp" hidden>
   <input type="file" id="blocks-in" accept=".json" hidden>
   <input type="file" id="spice-in" accept=".net,.cir,.sp,.spi,.txt,.spice" hidden>
+  <input type="file" id="kicad-in" accept=".kicad_sch,.kicad_pcb" hidden>
+  <input type="file" id="trace-in" accept="image/*" hidden>
   <div id="print" class="print-area"></div>
 
   <script src="js/units.js"></script>
@@ -156,6 +163,8 @@
   <script src="js/blocks.js"></script>
   <script src="js/exports.js"></script>
   <script src="js/layout.js"></script>
+  <script src="js/kicad.js"></script>
+  <script src="js/compare.js"></script>
   <script src="js/plots.js"></script>
   <script src="js/calculators.js"></script>
   <script src="js/nam.js"></script>

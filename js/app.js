@@ -60,7 +60,7 @@
     $('#save-state').textContent = 'Saving…';
     saveT = setTimeout(() => {
       try { localStorage.setItem(STORE, JSON.stringify(A.doc)); $('#save-state').textContent = 'Saved in this browser'; }
-      catch { $('#save-state').textContent = 'Not saved (browser storage blocked). Use File → Save file.'; }
+      catch { $('#save-state').textContent = A.doc.trace ? 'Not saved in the browser (the tracing picture is too big). Use File → Save file.' : 'Not saved (browser storage blocked). Use File → Save file.'; }
     }, 400);
     if (W.audioCircuitChanged) W.audioCircuitChanged();
     if (A.hasRun && $('#live').checked && !opts.noRun) { clearTimeout(liveT); liveT = setTimeout(run, opts.fast ? 30 : 250); }
@@ -274,6 +274,8 @@
     $('#l-volts').innerHTML = vs;
     renderOverlay();
     $('#grid-rect').style.display = A.hideGrid ? 'none' : '';
+    const t = doc.trace;
+    $('#l-trace').innerHTML = t && t.src ? `<image href="${t.src}" x="${t.x}" y="${t.y}" width="${t.w}" height="${t.h}" opacity="${t.opacity}" preserveAspectRatio="none" class="trace-img"/>` : '';
     $('#circuit-name').value = doc.name;
     const ps = $('#power');
     if (ps.value !== doc.power) ps.value = doc.power;
@@ -305,6 +307,7 @@
       select: 'Click a part to select it · drag to move · drag empty space to box-select · start a wire by dragging from a pin end or pressing W',
       place: 'Click to place · R rotates · H flips · Esc cancels',
       block: 'Click to drop the block · Esc cancels',
+      trace: 'Drag to move the picture · Esc when it lines up',
       wire: A.wire ? 'Click to add a corner · click a pin or wire to finish · double-click or Esc to stop' : 'Click where the wire starts · Esc to stop',
     };
     $('#hint').textContent = hints[A.mode];
@@ -573,6 +576,7 @@
       return;
     }
     if (A.mode === 'block') { const f = A.placing.frag; setMode('select'); insertFrag(f, sx, sy); return; }
+    if (A.mode === 'trace' && A.doc.trace) { drag = { kind: 'trace', sx: wx, sy: wy, x: A.doc.trace.x, y: A.doc.trace.y }; svg.setPointerCapture(e.pointerId); return; }
     if (A.mode === 'wire') { wireClick(sx, sy, e.detail >= 2); return; }
 
     // select mode
@@ -647,6 +651,7 @@
       return;
     }
     if (drag && drag.kind === 'box') { A.box[2] = wx; A.box[3] = wy; renderOverlay(); return; }
+    if (drag && drag.kind === 'trace') { A.doc.trace.x = drag.x + wx - drag.sx; A.doc.trace.y = drag.y + wy - drag.sy; render(); return; }
     if (A.mode !== 'select') { renderOverlay(); }
     hoverTip(e, wx, wy);
   });
@@ -667,6 +672,8 @@
       }
       A.box = null;
       render(); renderProps();
+    } else if (d.kind === 'trace') {
+      changed({ noRun: true });
     } else if (d.kind === 'wiredrag') {
       // dragged from a pin: finish where released (if it moved)
       const moved = Math.hypot(e.clientX - d.x, e.clientY - d.y) > 6;
@@ -995,6 +1002,56 @@
       setTimeout(() => window.print(), 50);
     });
   }
+  A.loadExternal = (doc) => { checkpoint(); loadDoc(JSON.parse(JSON.stringify(doc)), { keepUndo: true }); run(); };
+
+  // ---------------- tracing over a picture ----------------
+  function openTrace() {
+    const t = A.doc.trace;
+    modal(`<h3>Trace over a schematic picture</h3>
+      <p class="muted small">Put a photo, screenshot or scan of a schematic behind the drawing, then draw over it. It stays with this circuit (and in saved files) until you remove it.</p>
+      <div class="row-btns"><button id="tr-load" class="go">${t ? 'Choose a different picture' : 'Choose a picture'}</button>${t ? '<button id="tr-move">Move it (drag on the drawing)</button><button id="tr-del" class="danger">Remove picture</button>' : ''}</div>
+      ${t ? `<label class="field" style="margin-top:12px"><span>Fade</span><div class="knob"><input type="range" id="tr-op" min="5" max="100" value="${Math.round(t.opacity * 100)}"></div></label>
+      <label class="field"><span>Size</span><div class="knob"><input type="range" id="tr-sc" min="10" max="400" value="${Math.round(t.scale * 100)}"><span id="tr-scv">${Math.round(t.scale * 100)}%</span></div></label>
+      <p class="muted small">Tip: set the size so the picture's resistors are about as long as Wamplame's (6 grid squares).</p>` : ''}`);
+    $('#tr-load').addEventListener('click', () => $('#trace-in').click());
+    if (!t) return;
+    let first = true;
+    const cp = () => { if (first) { checkpoint(); first = false; } };
+    $('#tr-op').addEventListener('input', (e) => { cp(); t.opacity = e.target.value / 100; render(); });
+    $('#tr-sc').addEventListener('input', (e) => {
+      cp();
+      const cx = t.x + t.w / 2, cy = t.y + t.h / 2;
+      t.scale = e.target.value / 100; t.w = t.nw * t.scale; t.h = t.nh * t.scale; t.x = cx - t.w / 2; t.y = cy - t.h / 2;
+      $('#tr-scv').textContent = e.target.value + '%'; render();
+    });
+    $('#tr-op').addEventListener('change', () => changed({ noRun: true }));
+    $('#tr-sc').addEventListener('change', () => changed({ noRun: true }));
+    $('#tr-move').addEventListener('click', () => { $('#modal').hidden = true; setMode('trace'); });
+    $('#tr-del').addEventListener('click', () => { checkpoint(); delete A.doc.trace; $('#modal').hidden = true; changed({ noRun: true }); });
+  }
+  $('#trace-in').addEventListener('change', async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    try {
+      const url = URL.createObjectURL(f);
+      const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('not an image the browser can open')); i.src = url; });
+      // shrink big photos so the circuit file stays small
+      const k = Math.min(1, 1800 / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      const src = c.toDataURL('image/jpeg', 0.85);
+      // place it in the middle of the current view, about as wide as the view
+      const r = svg.getBoundingClientRect();
+      const vw = r.width / A.view.s, vx = -A.view.tx / A.view.s, vy = -A.view.ty / A.view.s;
+      const scale = (vw * 0.8) / c.width;
+      checkpoint();
+      A.doc.trace = { src, nw: c.width, nh: c.height, scale, w: c.width * scale, h: c.height * scale, x: vx + vw * 0.1, y: vy + 20 / A.view.s, opacity: 0.35 };
+      changed({ noRun: true });
+      openTrace();
+    } catch (err) { alert("That picture couldn't be loaded: " + err.message); }
+    e.target.value = '';
+  });
+
   function fileBase() { return (A.doc.name || 'circuit').replace(/[^\w\- ]+/g, '').trim() || 'circuit'; }
   function download(text, name, type) {
     const a = document.createElement('a');
@@ -1084,6 +1141,9 @@
       status('Saved ' + fileBase() + '.cir. LTspice and ngspice open it directly.');
     },
     importSpice: () => $('#spice-in').click(),
+    importKicad: () => $('#kicad-in').click(),
+    trace: openTrace,
+    compare: () => W.openCompare(),
     stripboard: () => showLayout('stripboard'),
     breadboard: () => showLayout('breadboard'),
     starters: () => {
@@ -1212,6 +1272,25 @@
     const pl = A.placing, mode = A.mode;
     setMode('select');
     if (mode === 'place') placePart(pl.type, x, y, pl.rot, pl.flip); else insertFrag(pl.frag, x, y);
+  });
+  $('#kicad-in').addEventListener('change', async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    try {
+      const text = await f.text();
+      const name = f.name.replace(/\.[^.]+$/, '');
+      const board = /\.kicad_pcb$/i.test(f.name) || /^\s*\(kicad_pcb/.test(text);
+      const res = board ? W.kicadPcbToDoc(text, name) : W.kicadSchToDoc(text, name);
+      checkpoint();
+      loadDoc(res.doc, { keepUndo: true });
+      const n = res.doc.parts.filter((p) => !['tag', 'ground', 'rail'].includes(p.type)).length;
+      const how = board ? 'Connections come from the board\'s nets; each pin is joined to its connection with a named tag, so rearrange as you like.'
+        : res.keptLayout ? 'Parts sit where they were in KiCad, with KiCad\'s wires. Wamplame checked that every connection matches the KiCad file.' : '';
+      modal(`<h3>Imported ${W.esc(f.name)}</h3><p>${n} parts. ${how} Ctrl Z undoes the import.</p>` +
+        (board ? '<p class="note">Knob positions are not stored in a board file, so every pot starts at half way.</p>' : '') +
+        (res.warnings.length ? `<p><b>Notes</b></p><ul class="warn-list">${res.warnings.map((w) => `<li>${W.esc(w)}</li>`).join('')}</ul>` : ''));
+      run();
+    } catch (err) { alert("That KiCad file couldn't be imported: " + err.message); }
+    e.target.value = '';
   });
   $('#spice-in').addEventListener('change', async (e) => {
     const f = e.target.files[0]; if (!f) return;

@@ -41,9 +41,25 @@ Global namespace `W`. ngspice via `vendor/eecircuit-engine.umd.js` (patched, see
    and must report no problems (it catches missing links/cuts/jumpers and moved leads); the UI
    shows the check. FV-1 needs a SOIC-28 to DIP-28 adapter on boards.
 
+7. DONE: KiCad import (`js/kicad.js`). `.kicad_sch` (KiCad 6+): S-expression parser; pins from
+   embedded lib_symbols (units, extends); ONE transform convention per file chosen by how many
+   pins land on wires/labels/pins (8 candidates: rotation sense, mirror order, mirror axis);
+   connectivity from wires, junction rule, labels, power symbols. Parts mapped by lib id/pin
+   names. Drawing keeps KiCad positions/wires when `matches()` confirms identical connectivity,
+   else `W.itemsToDoc` labelled layout. `.kicad_pcb`: nets from pads, footprints mapped by
+   reference prefix/value (TO-92 order from `W.TO92`, dual op-amps split A/B).
+   Trace a picture: `doc.trace` (downscaled JPEG data URL) drawn under the grid (File menu).
+8. DONE: Compare (`js/compare.js`, header button). 2-4 slots (this drawing, starter, circuit
+   file, KiCad), per-slot knobs, shared clip/amp; synced playback with instant switching and
+   loudness matching; live spectrum (AnalyserNode), Welch average spectrum, spectrogram,
+   harmonics of a pure test note (THD), .ac response overlay.
+
 ## Testing
 No test runner in the repo. Checks used during development (run with Node + the
 eecircuit-engine package, and Playwright for the UI): every block's `nets` match
 `W.fragmentNets`; starters simulate with no warnings; SPICE export -> import round trip gives
 identical DC and AC results; `W.verifyLayout` passes for every starter and the FV-1 block.
+KiCad: real KiCad-saved test schematics (kicad-sch-api reference projects) import correctly;
+synthetic schematics with every rotation/mirror under all 8 conventions (40 cases) give the
+intended netlist; .kicad_pcb generated from the starters imports with identical AC results.
 (Schematic-from-picture dropped: it needs a paid AI service.)

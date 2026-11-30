@@ -403,5 +403,5 @@
     });
   }
   W.audioInit = init;
-  W.audioInternals = { makeClip, runAmp, wav };
+  W.audioInternals = { makeClip, runAmp, wav, decodeFile, resample, normalize, ac, BUILTIN_AMPS, RATE };
 })();
