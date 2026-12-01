@@ -269,7 +269,7 @@
     let i = 0;
     for (const n of conn.nets) if (n.name !== '0') lines.push(`RLEAK${i++} ${n.name} 0 1e10`);
     lines.push(...Object.values(ctx.models));
-    lines.push('.options gmin=1e-12 reltol=1e-4' + (opts.interp ? ' interp' : ''));
+    lines.push(`.options gmin=1e-12 reltol=${opts.reltol || '1e-4'}` + (opts.interp ? ' interp' : ''));
     if (opts.ic) lines.push(opts.ic);
     lines.push(analysis || '.op');
     lines.push('.end');

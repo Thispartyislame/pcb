@@ -151,9 +151,15 @@
   new MutationObserver(syncCover).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['hidden'] });
 
   // ---------------- pedal view ----------------
-  const P = { on: true, playing: null, cache: new Map(), busy: false, cancel: false };
+  // Playback: the guitar loop starts straight away (bypassed) while the circuit is simulated in the
+  // background; the pedal's sound crossfades in at the same point of the loop when it's ready.
+  // Knob changes re-simulate in the background (quick 24 kHz first, then full quality) while the
+  // current sound keeps playing. Every render is cached, so settings you've heard swap instantly.
+  const P = { on: true, playing: null, cache: new Map(), dryCache: new Map(), job: null, timer: 0 };
+  const CLIP_SECS = 4;
   // the whole circuit is in the key (values, wiring, supply), so any change re-renders instead of replaying old audio
-  const keyOf = () => { const d = W.app.doc; return JSON.stringify({ parts: d.parts.map((p) => [p.type, p.x, p.y, p.rot, p.flip, p.props]), wires: d.wires, pw: d.power, cp: d.customPower, clip: $('#pv-src').value, amp: $('#pv-amp').value, lvl: $('#pv-level').value }); };
+  const dryKeyOf = () => JSON.stringify({ clip: $('#pv-src').value, amp: $('#pv-amp').value, lvl: $('#pv-level').value, f: $('#pv-src').value === 'file' ? AI().S.fileName : '' });
+  const keyOf = () => { const d = W.app.doc; return JSON.stringify({ parts: d.parts.map((p) => [p.type, p.x, p.y, p.rot, p.flip, p.props]), wires: d.wires, pw: d.power, cp: d.customPower, dry: dryKeyOf() }); };
   function pedal() {
     let el = $('#pedalview');
     if (!el) { el = document.createElement('section'); el.id = 'pedalview'; el.className = 'pedalview'; document.body.appendChild(el); }
@@ -168,9 +174,10 @@
           <label class="field"><span>Amp</span><select id="pv-amp">${Object.entries(amps).map(([k, a]) => `<option value="${k}"${k === 'clean' ? ' selected' : ''}>${a.name}</option>`).join('')}</select></label>
           <button id="pv-play" class="pv-play">▶ Play</button>
           <div class="pv-prog" hidden><div id="pv-bar"></div></div>
+          <p id="pv-status" class="pv-status small" aria-live="polite"></p>
           <p id="pv-msg" class="pv-msg"></p>
           <button id="pv-guitar" class="pv-guitar">🎸 Play it with my own guitar</button>
-          <p class="note">The sound comes from simulating every part of the real circuit. The first play of each knob setting takes a little while; settings you've heard before play instantly.</p>
+          <p class="note">The sound comes from simulating every part of the real circuit, which takes a few seconds for each knob setting. You'll hear the guitar straight away while it works; turn the knobs while it plays and the new sound fades in when it's ready. Settings you've heard before switch instantly.</p>
         </div>
       </div>`;
     el.hidden = false;
@@ -179,15 +186,16 @@
     el.onclick = (e) => {
       const b = e.target.closest('[data-pv]'); if (!b) return;
       const a = b.dataset.pv;
-      stop();
+      stop(true);
       if (a === 'home') { el.hidden = true; home(); } else { el.hidden = true; }
       if (a === 'inside') W.app.runNow();
     };
-    $('#pv-play').onclick = () => (P.playing ? stop() : play());
-    $('#pv-guitar').onclick = () => { stop(); W.openGuitar(); };
-    for (const id of ['#pv-src', '#pv-amp', '#pv-level']) $(id).onchange = () => { if (P.playing) { stop(); play(); } };
+    $('#pv-play').onclick = () => (P.playing ? stop(true) : play());
+    $('#pv-guitar').onclick = () => { stop(true); W.openGuitar(); };
+    for (const id of ['#pv-src', '#pv-amp', '#pv-level']) $(id).onchange = () => { if (P.playing) { stop(true); play(); } };
   }
   W.showPedal = pedal;
+  W.__pvCache = () => P.cache; // test hook
   function drawPedal() {
     const box = $('#pv-pedal'); if (!box) return;
     box.innerHTML = pedalSvg(W.app.doc, { width: 300, interactive: true, on: P.on });
@@ -210,55 +218,115 @@
       drawPedal(); onKnob();
     }));
     const foot = box.querySelector('[data-foot]');
-    foot.addEventListener('click', () => { P.on = !P.on; setGains(); drawPedal(); msg(P.on ? 'Pedal on.' : 'Pedal off (bypassed): you hear the guitar straight into the amp.'); });
+    foot.addEventListener('click', () => { P.on = !P.on; setGains(); drawPedal(); msg(!P.on ? 'Pedal off (bypassed): you hear the guitar straight into the amp.' : P.playing && !P.playing.a ? 'Pedal on: its sound fades in as soon as the circuit is simulated.' : 'Pedal on.'); });
   }
   function onKnob() {
-    if (P.playing) msg('Knob moved. Press Play to hear the new setting' + (P.cache.has(keyOf()) ? ' (ready instantly).' : '.'));
-    $('#pv-play').textContent = P.playing ? '■ Stop' : '▶ Play';
+    // wait until the knob settles, then re-simulate in the background
+    clearTimeout(P.timer);
+    if (!P.playing) return;
+    const hit = P.cache.get(keyOf());
+    if (hit) { useWet(hit); return; }
+    status('Knob moved: working out the new sound…');
+    P.timer = setTimeout(update, 450);
   }
   function msg(t, bad) { const m = $('#pv-msg'); if (m) { m.textContent = t; m.classList.toggle('bad', !!bad); } }
+  function status(t) { const m = $('#pv-status'); if (m) m.textContent = t; }
+  function progress(f) { const pr = $('.pv-prog'); if (!pr) return; pr.hidden = f == null; if (f != null) $('#pv-bar').style.width = Math.round(f * 100) + '%'; }
+
+  // the guitar clip, and the clip through the amp with no pedal (quick: no circuit simulation)
+  async function getDry() {
+    const k = dryKeyOf();
+    if (P.dryCache.has(k)) return P.dryCache.get(k);
+    const id = $('#pv-src').value;
+    let x = id === 'file' ? AI().normalize(AI().S.file.slice(0, R * 8)) : AI().makeClip(id).slice(0, R * CLIP_SECS);
+    x = x.map((v) => v * +$('#pv-level').value);
+    const amp = $('#pv-amp').value;
+    const dry = await AI().runAmp(amp, x, 0, null, () => false);
+    const d = { x, dry, amp, norm: 0.1 / Math.max(1e-6, W.dsp.rms(dry)) };
+    P.dryCache.set(k, d);
+    return d;
+  }
+
   async function play() {
-    if (P.busy) return;
-    const key = keyOf();
-    let pair = P.cache.get(key);
-    if (!pair) {
-      P.busy = true; P.cancel = false;
-      $('.pv-prog').hidden = false; $('#pv-play').textContent = 'Working…'; $('#pv-play').disabled = true;
-      try {
-        const id = $('#pv-src').value;
-        let x = id === 'file' ? AI().normalize(AI().S.file.slice(0, R * 8)) : AI().makeClip(id).slice(0, R * 5);
-        x = x.map((v) => v * +$('#pv-level').value);
-        const out = await W.renderCircuit(W.app.doc, x, 'best', (f) => { $('#pv-bar').style.width = Math.round(f * 90) + '%'; msg(`Simulating the circuit… ${Math.round(f * 100)}%`); }, () => P.cancel);
-        msg('Running the amp…');
-        const amp = $('#pv-amp').value;
-        const wet = await AI().runAmp(amp, out, 0, null, () => false), dry = await AI().runAmp(amp, x, 0, null, () => false);
-        pair = { wet, dry, norm: 0.1 / Math.max(1e-6, W.dsp.rms(wet)) };
-        P.cache.set(key, pair);
-        if (P.cache.size > 12) P.cache.delete(P.cache.keys().next().value);
-      } catch (e) { msg(e.message === 'cancelled' ? 'Cancelled.' : e.message, true); }
-      P.busy = false; $('.pv-prog').hidden = true; $('#pv-play').disabled = false;
-      if (!pair) { $('#pv-play').textContent = '▶ Play'; return; }
-    }
-    stop();
     const c = AI().ac(); if (c.state === 'suspended') await c.resume();
-    const mk = (data) => { const b = c.createBuffer(1, data.length, R); b.copyToChannel(data, 0); const s = c.createBufferSource(); s.buffer = b; s.loop = true; const g = c.createGain(); g.gain.value = 0; s.connect(g); return { s, g }; };
-    const lim = c.createDynamicsCompressor(); lim.threshold.value = -3; lim.ratio.value = 20; lim.attack.value = 0.002; lim.release.value = 0.1; lim.connect(c.destination);
-    const a = mk(pair.wet), b = mk(pair.dry);
-    a.g.connect(lim); b.g.connect(lim);
-    const t = c.currentTime + 0.03; a.s.start(t); b.s.start(t);
-    P.playing = { a, b, norm: pair.norm, lim };
-    setGains();
+    stop(true);
     $('#pv-play').textContent = '■ Stop';
-    msg(P.on ? 'Playing. Click the footswitch to compare with the pedal off.' : 'Playing with the pedal off. Click the footswitch to turn it on.');
+    const d = await getDry();
+    const lim = c.createDynamicsCompressor(); lim.threshold.value = -3; lim.ratio.value = 20; lim.attack.value = 0.002; lim.release.value = 0.1; lim.connect(c.destination);
+    const b = loop(d.dry, lim, c.currentTime + 0.05);
+    P.playing = { b, a: null, lim, t0: b.t0, dur: d.dry.length / R, norm: d.norm, dryNorm: d.norm, wetKey: null };
+    setGains();
+    const hit = P.cache.get(keyOf());
+    if (hit) { useWet(hit); return; }
+    msg(P.on ? 'Playing your guitar with the pedal bypassed while the circuit warms up…' : 'Playing with the pedal off. Click the footswitch to turn it on.');
+    update();
+  }
+  // a looping buffer, started so it lines up with the loop already playing
+  function loop(data, dest, when) {
+    const c = AI().ac(), buf = c.createBuffer(1, data.length, R); buf.copyToChannel(data, 0);
+    const s = c.createBufferSource(); s.buffer = buf; s.loop = true;
+    const g = c.createGain(); g.gain.value = 0; s.connect(g); g.connect(dest);
+    let offset = 0, t = when;
+    if (P.playing) { const dur = data.length / R; offset = ((when - P.playing.t0) % dur + dur) % dur; }
+    s.start(t, offset);
+    return { s, g, t0: when - offset };
+  }
+  // swap in a rendered pedal sound, crossfading at the same point of the loop
+  function useWet(pair) {
+    if (!P.playing) return;
+    const c = AI().ac(), when = c.currentTime + 0.03;
+    const old = P.playing.a;
+    const a = loop(pair.wet, P.playing.lim, when);
+    P.playing.a = a; P.playing.norm = pair.norm; P.playing.wetKey = pair.key;
+    if (old) { old.g.gain.setTargetAtTime(0, when, 0.03); setTimeout(() => { try { old.s.stop(); } catch {} }, 400); }
+    setGains();
+    status(pair.q === 'fast' ? 'Quick preview of this setting; full quality on its way…' : '');
+    msg(P.on ? 'Playing. Turn the knobs, or click the footswitch to compare with the pedal off.' : 'Playing with the pedal off. Click the footswitch to turn it on.');
   }
   function setGains() {
     if (!P.playing) return;
-    const t = AI().ac().currentTime, k = P.playing.norm;
-    P.playing.a.g.gain.setTargetAtTime(P.on ? k : 0, t, 0.01);
-    P.playing.b.g.gain.setTargetAtTime(P.on ? 0 : k, t, 0.01);
+    const t = AI().ac().currentTime, pl = P.playing, wetOn = P.on && !!pl.a;
+    if (pl.a) pl.a.g.gain.setTargetAtTime(wetOn ? pl.norm : 0, t, 0.02);
+    // the bypassed guitar plays at the pedal's level once that's known, so on/off compares fairly
+    pl.b.g.gain.setTargetAtTime(wetOn ? 0 : pl.a ? pl.norm : pl.dryNorm, t, 0.02);
   }
-  function stop() {
-    if (P.playing) { for (const n of [P.playing.a, P.playing.b]) try { n.s.stop(); } catch {} P.playing = null; }
-    const b = $('#pv-play'); if (b && !P.busy) b.textContent = '▶ Play';
+
+  // simulate the current setting: a quick 24 kHz pass first, then full quality
+  async function update() {
+    clearTimeout(P.timer);
+    if (!P.playing) return;
+    const key = keyOf();
+    if (P.job && P.job.key === key) return; // already on it
+    if (P.job) P.job.cancel = true;
+    const job = { key, cancel: false };
+    P.job = job;
+    try {
+      const d = await getDry();
+      for (const q of ['fast', 'best']) {
+        const have = P.cache.get(key);
+        if (have && (have.q === 'best' || q === 'fast')) { if (P.playing && P.playing.wetKey !== key + have.q) useWet(have); continue; }
+        const first = q === 'fast';
+        if (first) status('Simulating the circuit…');
+        const out = await W.renderCircuit(W.app.doc, d.x, q, (f) => { if (P.job === job) { progress(f); if (first) status(`Simulating the circuit… ${Math.round(f * 100)}%`); } }, () => job.cancel || P.job !== job);
+        const wet = await AI().runAmp(d.amp, out, 0, null, () => false);
+        const pair = { wet, norm: 0.1 / Math.max(1e-6, W.dsp.rms(wet)), q, key: key + q };
+        P.cache.set(key, pair);
+        if (P.cache.size > 16) P.cache.delete(P.cache.keys().next().value);
+        if (P.job !== job || !P.playing) return;
+        useWet(pair);
+      }
+    } catch (e) {
+      if (e.message !== 'cancelled') { msg(e.message, true); status(''); }
+    } finally {
+      if (P.job === job) { P.job = null; progress(null); }
+    }
   }
+  function stop(cancel) {
+    clearTimeout(P.timer);
+    if (cancel && P.job) { P.job.cancel = true; P.job = null; progress(null); }
+    if (P.playing) { for (const n of [P.playing.a, P.playing.b]) if (n) try { n.s.stop(); } catch {} try { P.playing.lim.disconnect(); } catch {} P.playing = null; }
+    const b = $('#pv-play'); if (b) b.textContent = '▶ Play';
+    status('');
+  }
+
 })();

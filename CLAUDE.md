@@ -96,6 +96,13 @@ covers the whole circuit. KiCad netlist names lone pins `unconnected-(REF-PadN)`
    ignoring case. Live guitar: amp shapers have headroom (curve over +-8, `shaperNodes`), output
    makeup to -20 dBFS like Hear it plus limiter, auto input channel and auto level; simple panel.
 
+Pedal view playback (`js/home.js`): Play starts the dry loop at once; the circuit renders in the
+background (24 kHz quick pass, then 48 kHz) and crossfades in at the same loop position; knob
+changes debounce 450 ms and re-render while the old sound plays; cache keyed by the whole circuit.
+`W.renderCircuit` yields a real task (MessageChannel) after every chunk, so the page paints and
+takes input during renders (longest freeze ~ one chunk, 0.1-0.25 s; before: the whole render).
+Render cost is ngspice itself (~100 us per sample per step), not JS.
+
 ## Testing
 No test runner in the repo. Checks used during development (run with Node + the
 eecircuit-engine package, and Playwright for the UI): every block's `nets` match

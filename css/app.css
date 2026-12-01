@@ -478,3 +478,5 @@ button.brand { background: none; border: 0; padding: 0; cursor: pointer; }
 .lv-more button:disabled { opacity: .45; }
 @media (max-width: 600px) { .lv-playrow { grid-template-columns: 1fr; } }
 .lv-step[hidden], .lv-playrow[hidden], .lv-link[hidden] { display: none; }
+.pv-status { min-height: 1.2em; margin: 6px 0 0; color: var(--accent); }
+.pv-status:empty { display: none; }

@@ -6,7 +6,8 @@ No accounts, no limits, no paid features.
 
 ## Use it
 
-Wamplame opens on a home screen: **Play a pedal** (pick one, turn its knobs, press Play),
+Wamplame opens on a home screen: **Play a pedal** (pick one, press Play, and turn its knobs while
+it plays: each new setting is simulated in the background and fades in after a few seconds),
 **Learn to build one** (hands-on lessons where you place each part yourself), or **Design your
 own** (the full workbench). Hover anything for a tip.
 

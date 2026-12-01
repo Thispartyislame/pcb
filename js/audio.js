@@ -198,7 +198,7 @@
       let result, b, pass = 0;
       for (;;) {
         const delayOut = D ? D.outputs(st, ln, s, rate) : null;
-        b = W.build(doc, `.tran ${W.spiceNum(1 / rate)} ${W.spiceNum(ln / rate)} 0 ${W.spiceNum(1 / rate)}${icLine ? ' uic' : ''}`, { inputPwl, interp: true, ic: icLine || startIc, delayOut: delayOut && delayOut.pwl });
+        b = W.build(doc, `.tran ${W.spiceNum(1 / rate)} ${W.spiceNum(ln / rate)} 0 ${W.spiceNum(1 / rate)}${icLine ? ' uic' : ''}`, { inputPwl, interp: true, ic: icLine || startIc, delayOut: delayOut && delayOut.pwl, reltol: opts.reltol || W.__reltol });
         const r = await W.sim.run(b.netlist);
         if (!r.result) throw new Error(W.explainSimError(r.errors, b).text);
         result = r.result; pass++;
@@ -222,10 +222,15 @@
       icLine = '.ic ' + ic.join(' ');
       if (D) D.commit(s, len);
       onProgress((s + len) / n);
+      await yieldToBrowser(); // let the page repaint and handle clicks between chunks
     }
     if (nodes) return { out: await resample(out, rate, RATE), nodes };
     return resample(out, rate, RATE);
   };
+
+  // A real task boundary (not just a resolved promise), so the browser can paint and handle input.
+  const yieldToBrowser = () => new Promise((r) => { const ch = new MessageChannel(); ch.port1.onmessage = () => r(); ch.port2.postMessage(0); });
+  W.yieldToBrowser = yieldToBrowser;
 
   // Delay parts (BBD, echo chip) during rendering. Keeps each one's input and control-pin history and
   // produces its output: the input from tau seconds ago (tau set by the control pin), band-limited.
