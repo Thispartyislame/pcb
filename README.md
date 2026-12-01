@@ -72,8 +72,10 @@ Your circuit is saved in the browser automatically; use **File → Save file** t
 ## Tests and reviews
 
 `node tests/run-all.js` runs the browser test suite (see `tests/README.md` for the one-time setup).
-In Claude Code, `/review` runs four reviewer agents in parallel (simulation, sound, files and
-layouts, interface); the main session then fixes what they find, re-runs the tests and commits.
+In Claude Code, `/build <what you want>` hands the work to four specialist builder agents
+(simulation and parts, sound, files and layouts, interface) coordinated by the main session, and
+`/review` runs four matching reviewer agents in parallel; either way the main session runs the tests
+and commits. See `tests/README.md`.
 
 ## How it works
 

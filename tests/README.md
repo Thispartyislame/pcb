@@ -25,7 +25,13 @@ A full run takes 10 to 20 minutes (audio rendering is slow).
 | `pedal-cache.js` | The pedal view re-renders after a part changes instead of replaying old audio. |
 | `audio.js` | Clips, rendering through starters, amps, and the live guitar model against its worklet. |
 
-## Reviews with several agents
+## Building and reviewing with agents
+
+`.claude/agents/` also holds four builders (`dev-sim`, `dev-audio`, `dev-io`, `dev-ui`), each the owner of
+one part of the code. `/build <what you want>` makes the main session an orchestrator that splits
+the work between them, runs these tests, runs the matching reviewers for bigger changes, and commits.
+
+### Reviews
 
 `.claude/agents/` holds four reviewers (`review-sim`, `review-audio`, `review-io`, `review-ui`), each
 covering one area. In Claude Code, type `/review` to run all four at once; the main session then

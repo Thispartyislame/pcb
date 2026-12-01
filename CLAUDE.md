@@ -117,6 +117,18 @@ part dropped onto another net is put back), group rotate/flip, Space/Enter press
 buttons, Esc closes menus/home/pedal view, Enter places in place mode, lessons keep and restore
 the user's circuit (autosave paused), Back keeps work, step-focused zoom.
 
+## Working with agents
+Specialist builders in .claude/agents own areas of the code and edit only their own files:
+dev-sim (units, parts, chips, fxparts, circuit, sim), dev-audio (audio, dsp, nam, live, pedal-view
+playback engine in home.js), dev-io (exports, layout, kicad, blocks, examples, tools/), dev-ui
+(index.html, css, app, help, compare, calculators, plots, home-screen/pedal-view interface in
+home.js). `/build <request>` makes the main session the orchestrator: plan by area, brief the
+builders (parallel when independent, never two on one file), integrate, run the tests, run the
+matching reviewers for bigger changes, commit. Small single-area jobs can go to one builder or be
+done directly. Reviewers (review-*) only report; `/review` runs them all.
+New starters are drawn with `node tools/layout-gen.js tools/starters/<spec>.js out.txt` (routes
+wires around part bodies, verifies every net; specs for the four generated starters are there).
+
 ## Testing
 `node tests/run-all.js` runs the browser tests in `tests/` (Playwright + Chromium; see
 tests/README.md): data (starters, blocks, layouts, KiCad boards, tutorials, calculators),
