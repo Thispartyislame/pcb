@@ -1,0 +1,7 @@
+{
+  "name": "wamplame-tests",
+  "private": true,
+  "description": "Browser tests for Wamplame (the app itself needs no install)",
+  "scripts": { "test": "node run-all.js" },
+  "devDependencies": { "playwright": "^1.63.0" }
+}

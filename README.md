@@ -69,6 +69,12 @@ Your circuit is saved in the browser automatically; use **File → Save file** t
   and import.
 - Press `?` for all keyboard shortcuts.
 
+## Tests and reviews
+
+`node tests/run-all.js` runs the browser test suite (see `tests/README.md` for the one-time setup).
+In Claude Code, `/review` runs four reviewer agents in parallel (simulation, sound, files and
+layouts, interface); the main session then fixes what they find, re-runs the tests and commits.
+
 ## How it works
 
 Plain HTML/CSS/JS, no build step. The simulator is ngspice compiled to WebAssembly

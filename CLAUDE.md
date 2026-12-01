@@ -118,8 +118,12 @@ buttons, Esc closes menus/home/pedal view, Enter places in place mode, lessons k
 the user's circuit (autosave paused), Back keeps work, step-focused zoom.
 
 ## Testing
-No test runner in the repo. Checks used during development (run with Node + the
-eecircuit-engine package, and Playwright for the UI): every block's `nets` match
+`node tests/run-all.js` runs the browser tests in `tests/` (Playwright + Chromium; see
+tests/README.md): data (starters, blocks, layouts, KiCad boards, tutorials, calculators),
+roundtrip (SPICE and own-KiCad-netlist board, per pin), ui, pedal, pedal-cache, audio. All must
+pass before committing. Multi-agent review: `/review` (.claude/commands/review.md) runs the four
+reviewers in .claude/agents/ in parallel (they only report), then the main session fixes, re-runs
+the tests and commits. What the tests and earlier rounds established: every block's `nets` match
 `W.fragmentNets`; starters simulate with no warnings; SPICE export -> import round trip gives
 identical DC and AC results; `W.verifyLayout` passes for every starter and the FV-1 block.
 KiCad: real KiCad-saved test schematics (kicad-sch-api reference projects) import correctly;
