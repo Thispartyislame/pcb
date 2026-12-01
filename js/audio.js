@@ -158,6 +158,7 @@
   // ---------------- circuit rendering (chunked transient) ----------------
   // opts.allNodes: also return every node's waveform ({ out, nodes: { name: Float32Array } }, 48 kHz only)
   W.renderCircuit = async function (doc, volts, quality, onProgress, isCancelled, opts = {}) {
+    doc = JSON.parse(JSON.stringify(doc)); // a snapshot: knob moves during the render must not mix settings
     const rate = quality === 'best' ? 48000 : 24000;
     const pre = W.build(doc);
     if (!pre.netlist) throw new Error((pre.issues.find((i) => i.level === 'error') || { text: 'Fix the problems in the list first.' }).text);
@@ -177,11 +178,15 @@
       if (op.result) {
         const skip = new Set(['0', String(pre.ctx.inputNet).toLowerCase()]);
         const railNets = new Set(pre.conn.nets.filter((x) => x.rails && x.rails.size).map((x) => x.name.toLowerCase()));
+        // only nets of the drawing (not parts' internal nodes), and none touching a coil: forcing two
+        // different voltages across an inductor (a DC short) blows up the starting point
+        const real = new Set(pre.conn.nets.map((x) => x.name.toLowerCase()));
+        for (const p of doc.parts) if (p.type === 'inductor' || p.type === 'xfmr') for (const q of W.PARTS[p.type].pins) { const x = pre.conn.pinNet.get(p.id + ':' + q.n); if (x) skip.add(x.name.toLowerCase()); }
         const ic = [];
         let k = 0;
         for (const d of op.result.data) {
           const m = d.name.match(/^v\((.+)\)$/i);
-          if (!m || m[1].includes('.') || skip.has(m[1].toLowerCase()) || railNets.has(m[1].toLowerCase())) continue;
+          if (!m || !real.has(m[1].toLowerCase()) || skip.has(m[1].toLowerCase()) || railNets.has(m[1].toLowerCase())) continue;
           ic.push(`v(${m[1]})=${W.spiceNum(d.values[0] + (k++ % 2 ? 1e-3 : -1e-3))}`);
         }
         if (ic.length) startIc = '.ic ' + ic.join(' ');
@@ -448,8 +453,10 @@
       const key = docKey() + '#' + srcKey();
       if (S.key !== key || !S.circuitOut) {
         progress(0, 'Simulating the circuit…');
-        S.input = await getInput();
-        S.circuitOut = await W.renderCircuit(W.app.doc, S.input, $('#au-q').value, (f) => progress(f * 0.98, `Simulating the circuit… ${Math.round(f * 100)}%`), cancelled);
+        const input = await getInput();
+        S.circuitOut = null;
+        const out = await W.renderCircuit(W.app.doc, input, $('#au-q').value, (f) => progress(f * 0.98, `Simulating the circuit… ${Math.round(f * 100)}%`), cancelled);
+        S.input = input; S.circuitOut = out;
         S.key = key; S.dry = null;
       }
       const amp = $('#au-amp').value, trim = +$('#au-trim').value;
@@ -477,7 +484,7 @@
     if (which === 'dry') {
       if (!S.dry || S.dryAmp !== ampKey()) {
         msg('Preparing the guitar without the pedal…');
-        try { S.dry = await runAmp($('#au-amp').value, S.input, +$('#au-trim').value, null, () => S.cancel); S.dryAmp = ampKey(); }
+        try { S.dry = await runAmp($('#au-amp').value, S.input, +$('#au-trim').value, null, () => false); S.dryAmp = ampKey(); }
         catch (e) { msg(e.message, true); return; }
         msg('Playing the guitar straight into the amp, without the pedal.');
       }

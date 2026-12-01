@@ -338,6 +338,27 @@
   const L = { stream: null, src: null, node: null, chain: [], model: null, modelKey: null, inGain: 2, on: false, bypass: false, recording: null, peak: 0, raf: 0, fitting: false, cancel: false,
     autoMax: 0, makeup: 1, makeupKey: '', ch: 0, amp: null };
   W.liveState = L;
+  // The model's filters are designed at 48 kHz; the sound card may run at 44.1 kHz. Stretch each
+  // impulse response to the card's rate so every corner frequency stays where it should be.
+  function forRate(model, fs) {
+    if (!model || !fs || Math.abs(fs - R) < 1) return model;
+    // band-limited (windowed-sinc) resampling of each impulse response; c is the new Nyquist
+    // relative to the old one when going down in rate
+    const ratio = R / fs, c = Math.min(1, fs / R), A = 16, rs = (h) => {
+      const n = Math.max(1, Math.round(h.length / ratio)), o = new Float32Array(n), half = A / c;
+      for (let k = 0; k < n; k++) {
+        const x = k * ratio; let acc = 0;
+        for (let i = Math.max(0, Math.ceil(x - half)); i <= Math.min(h.length - 1, Math.floor(x + half)); i++) {
+          const d = (x - i) * c, sinc = d === 0 ? 1 : Math.sin(Math.PI * d) / (Math.PI * d), w = Math.abs(d) < A ? (d === 0 ? 1 : Math.sin(Math.PI * d / A) / (Math.PI * d / A)) : 0;
+          acc += h[i] * sinc * w;
+        }
+        o[k] = acc * c * ratio;
+      }
+      return o;
+    };
+    return { ...model, stages: model.stages.map((s) => ({ ...s, h1: rs(s.h1), h2: rs(s.h2) })) };
+  }
+  W.liveForRate = forRate;
   const level = () => +($('#au-level') ? $('#au-level').value : 0.3);
   const target = () => level() * 1.5; // your hardest playing lands here, in volts at the pedal input
   try { const g = parseFloat(localStorage.getItem('wamplame.inGain')); if (g > 0) L.inGain = g; } catch {}
@@ -457,11 +478,12 @@
   function setLive(on) {
     L.on = on;
     if (!L.proc) return;
-    L.proc.post({ bypass: L.bypass || !L.model, model: on ? L.model : null });
+    L.proc.post({ bypass: L.bypass || !L.model, model: on ? forRate(L.model, AI().ac().sampleRate) : null });
     setVolume();
     pill();
   }
   function meter() {
+    cancelAnimationFrame(L.raf); // one meter loop, however often the panel is opened
     const tick = () => {
       const bar = $('#lv-meter'); if (!bar) { L.raf = requestAnimationFrame(tick); return; }
       const db = 20 * Math.log10(L.peak + 1e-9);

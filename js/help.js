@@ -156,6 +156,7 @@
     const [sel, title, text] = TOUR[i];
     const el = $(sel);
     if (!el) return tour(i + 1);
+    el.scrollIntoView({ block: 'nearest' }); // on a phone the panel may be below the fold
     const r = el.getBoundingClientRect();
     const ring = document.createElement('div'); ring.className = 'tour-ring'; ring.id = 'tour-ring';
     Object.assign(ring.style, { left: r.left - 4 + 'px', top: r.top - 4 + 'px', width: r.width + 8 + 'px', height: r.height + 8 + 'px' });
@@ -324,6 +325,8 @@
   const pinKey = (p) => W.pinsOf(p).map((q) => q.x + ',' + q.y).sort().join(';');
 
   function startTutorial(i) {
+    // keep the user's own circuit; it comes back when they leave the lesson
+    if (!T.tut && W.app.doc.parts.length) T.saved = W.app.docJson();
     T.tut = W.TUTORIALS[i]; T.k = -1; T.ghosts = []; T.gwires = []; T.done = false;
     $('#modal').hidden = true;
     const home = $('#home'); if (home) home.hidden = true;
@@ -349,7 +352,11 @@
       T.claimed = new Set();
       T.done = false;
       T.placed = -1;
-      W.app.fitTo(T.target.parts, T.target.wires);
+      // zoom to this step's new parts and whatever they connect to, not the whole circuit (stays readable on small screens)
+      const tc = W.connect(T.target), ghostIds = new Set(T.ghosts.map((p) => p.id));
+      const nets = new Set(); for (const [k, n] of tc.pinNet) if (ghostIds.has(k.split(':')[0])) nets.add(n);
+      const near = T.target.parts.filter((p) => ghostIds.has(p.id) || W.PARTS[p.type].pins.some((q) => nets.has(tc.pinNet.get(p.id + ':' + q.n))));
+      W.app.fitTo(near.length ? near : T.target.parts, near.length ? [] : T.target.wires);
       check();
       W.app.redraw();
     }
@@ -408,6 +415,7 @@
   }
   W.tutorialOnChange = () => check();
   // while a lesson is half built, its warnings are expected; say so instead of alarming people
+  W.tutorialActive = () => !!T.tut;
   W.tutorialBusy = () => {
     if (!T.tut || T.k < -1 || T.k >= T.tut.steps.length) return false;
     if (T.k === -1) return true; // lesson intro: the board is still empty
@@ -480,12 +488,13 @@
       const a = b.dataset.tc;
       if (a === 'build' || a === 'show') { T.mode = a; gotoStep(0); }
       else if (a === 'next') { if (T.k + 1 >= n) { T.k = n; T.ghosts = []; T.gwires = []; W.app.redraw(); showCard(); hintPalette(); } else gotoStep(T.k + 1); }
-      else if (a === 'back') { if (T.k <= 0) startTutorial(W.TUTORIALS.indexOf(T.tut)); else { W.app.tutorialShow(stepDoc(T.tut, T.k - 2 >= 0 ? T.k - 2 : 0).doc, []); if (T.k - 1 === 0) W.app.tutorialShow({ ...T.target, parts: [], wires: [] }, []); gotoStep(T.k - 1); } }
+      // back: show the previous step as finished (its work is kept), ready to look at again
+      else if (a === 'back') { if (T.k <= 0) startTutorial(W.TUTORIALS.indexOf(T.tut)); else { W.app.tutorialShow(stepDoc(T.tut, T.k - 1).doc, []); gotoStep(T.k - 1); } }
       else if (a === 'forme') doForMe();
-      else if (a === 'close') { card.remove(); T.tut = null; W.app.redraw(); hintPalette(); }
+      else if (a === 'close') { const finished = T.k >= n, sv = T.saved; card.remove(); T.tut = null; T.saved = null; W.app.redraw(); hintPalette(); W.app.tutorialRestore(sv, finished); if (sv && !finished) W.app.status && W.app.status('Lesson closed: your own circuit is back.'); }
       else if (a === 'run') W.app.runNow();
       else if (a === 'hear') { const r = $('#au-render'); if (r) { r.scrollIntoView({ block: 'center' }); r.click(); } }
-      else if (a === 'pedal') { card.remove(); T.tut = null; W.showPedal(); }
+      else if (a === 'pedal') { const sv = T.saved; card.remove(); T.tut = null; T.saved = null; W.app.tutorialRestore(sv, true); W.showPedal(); }
     };
   }
 

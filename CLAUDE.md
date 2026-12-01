@@ -103,6 +103,20 @@ changes debounce 450 ms and re-render while the old sound plays; cache keyed by 
 takes input during renders (longest freeze ~ one chunk, 0.1-0.25 s; before: the whole render).
 Render cost is ngspice itself (~100 us per sample per step), not JS.
 
+Four-agent review round (simulation, audio, import/export, UI), all fixed and re-tested:
+bipolar supplies (distinct VRAIL_P/N names); tags match ignoring case; 1 ohm coil resistance
+(inductor is a MARKED part now); floating gates/grids reported; single-use tag warns; OTA/opto
+checks read branch currents (checks get `amps` as 7th arg). Start-state nudge skips coil nets
+and internal nodes; renders snapshot the doc; pedal-view cache/job races fixed; live filters
+resampled to the card's rate (`W.liveForRate`); NAM runs serialised. KiCad: rails exported as
++9V/-9V, own jacks (value IN/OUT) and power pads recognised, settings kept in values
+(transformer H, opto speed, BBD clock range), switches/crystals/CA3080/tubes import, no ghost
+op-amp halves; SPICE markers work for names with spaces/underscores; jacks are MARKED. Editor:
+flips/rotations/drags keep connectivity (`netSignature` before/after; bridge wires; a wired-in
+part dropped onto another net is put back), group rotate/flip, Space/Enter press focused
+buttons, Esc closes menus/home/pedal view, Enter places in place mode, lessons keep and restore
+the user's circuit (autosave paused), Back keeps work, step-focused zoom.
+
 ## Testing
 No test runner in the repo. Checks used during development (run with Node + the
 eecircuit-engine package, and Playwright for the UI): every block's `nets` match
@@ -112,7 +126,8 @@ KiCad: real KiCad-saved test schematics (kicad-sch-api reference projects) impor
 synthetic schematics with every rotation/mirror under all 8 conventions (40 cases) give the
 intended netlist; .kicad_pcb generated from the starters imports with identical AC results.
 Tutorials: every step list covers each starter part exactly once and the final step reproduces
-all wires. Compare SPICE/KiCad round trips per part pin, not by net name (auto names n1.. can
+all wires. Compare SPICE/KiCad round trips per part pin, not by net name, and build test boards from the
+app's own KiCad netlist (not hand-renamed nets) (auto names n1.. can
 refer to different nets after re-import). Delay pedals: steady 1 kHz tone through the chorus
 swings ~8 dB; a burst through the echo repeats every ~180 ms at about 0.36x. UI tests must set localStorage `wamplame.homeAtStart` = '0' (addInitScript) or the home screen
 blocks clicks. Live-model match (sound-based): boosters/overdrive/distortion 93-99%, fuzz ~84%,

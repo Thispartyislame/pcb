@@ -98,6 +98,7 @@
     const maxC = Math.max(...arrays.map((a) => Math.max(a.C, a.B, a.H, a.Cin))) * 2 + 2;
     const bufX = new Float32Array(maxC), bufZ = new Float32Array(maxC), bufA = new Float32Array(maxC), headAcc = new Float32Array(maxC), bufIn = new Float32Array(maxC);
     let t = 0;
+    let queue = Promise.resolve();
 
     function step(x) {
       // condition is the input sample (condition_size is 1 for amp models)
@@ -157,7 +158,13 @@
       receptiveField: rf,
       reset() { t = 0; for (const a of arrays) { a.hhist.fill(0); for (const L of a.layers) L.hist.fill(0); } },
       // process a Float32Array; calls onProgress(0..1); yields to the UI every chunk
-      async process(input, onProgress, isCancelled) {
+      // one job at a time: the model keeps its state between steps, so overlapping runs would mix
+      process(input, onProgress, isCancelled) {
+        const run = queue.then(() => this.processNow(input, onProgress, isCancelled));
+        queue = run.catch(() => {});
+        return run;
+      },
+      async processNow(input, onProgress, isCancelled) {
         this.reset();
         for (let i = 0; i < rf; i++) step(0); // pre-warm
         const out = new Float32Array(input.length);

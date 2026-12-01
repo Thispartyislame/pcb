@@ -480,3 +480,15 @@ button.brand { background: none; border: 0; padding: 0; cursor: pointer; }
 .lv-step[hidden], .lv-playrow[hidden], .lv-link[hidden] { display: none; }
 .pv-status { min-height: 1.2em; margin: 6px 0 0; color: var(--accent); }
 .pv-status:empty { display: none; }
+/* keyboard focus on the pedal's SVG controls */
+.gal-item > span[aria-hidden] { display: contents; }
+.pedal-knob:focus, .pedal-switch:focus, .pedal-foot:focus { outline: none; }
+.pedal-knob:focus-visible circle:nth-child(2), .pedal-foot:focus-visible circle:first-child { stroke: var(--accent); stroke-width: 3; }
+.pedal-switch:focus-visible rect { stroke: var(--accent); stroke-width: 2; }
+@media (max-width: 700px) {
+  .hint { display: none; }
+  .palette { max-height: 56px; padding: 4px 6px; }
+  .pal-item { padding: 2px 6px; }
+}
+@keyframes pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(242,162,58,0); } 50% { box-shadow: 0 0 0 6px rgba(242,162,58,.45); } }
+.pulse { animation: pulse .7s ease-in-out 3; }

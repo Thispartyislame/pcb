@@ -389,7 +389,7 @@
   }
   async function play() {
     stop();
-    if (!C.slots.some((s) => s.res)) { msg('Press Render all first.'); return; }
+    if (!C.slots.some((s) => s.res)) { msg('Press Render all first (highlighted).'); const r = $('#cmp-render'); if (r) { r.scrollIntoView({ block: 'nearest' }); r.classList.remove('pulse'); void r.offsetWidth; r.classList.add('pulse'); } return; }
     if (!C.slots[C.sel] || !C.slots[C.sel].res) C.sel = C.slots.findIndex((s) => s.res);
     const c = AI().ac();
     if (c.state === 'suspended') await c.resume();

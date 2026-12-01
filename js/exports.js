@@ -23,6 +23,8 @@
     hdr: (n) => `Connector_PinHeader_2.54mm:PinHeader_1x0${n}_P2.54mm_Vertical`,
   };
   // TO-92 lead order (pad 1, 2, 3) for each model. Varies by maker: check your part.
+  // low-voltage BBD chips by stage count (all clocked by an MN3102-type driver)
+  const BBD_CHIP = { 512: 'MN3204', 1024: 'MN3207', 2048: 'MN3208', 4096: 'MN3205' };
   const TO92 = {
     '2N3904': 'ebc', '2N5088': 'ebc', '2N5089': 'ebc', 'BC549C': 'cbe', '2N3906': 'ebc', '2N5087': 'ebc', 'AC128 (germanium)': 'ebc',
     '2N2222A': 'ebc', 'MPSA18': 'ebc', 'BC109C': 'ebc', '2N1308 (germanium)': 'ebc', 'OC44 (germanium)': 'ebc', 'BC560C': 'cbe',
@@ -39,7 +41,8 @@
     const railNames = Object.keys(rails);
     const hi = railNames.reduce((a, b) => (rails[b] > rails[a] ? b : a));
     const lo = railNames.reduce((a, b) => (rails[b] < rails[a] ? b : a));
-    const railNet = (r) => { const n = conn.nets.find((x) => x.rails.has(r)); return n ? n.name : null; };
+    // a rail that isn't drawn still powers the op-amps: use the simulator's name for it
+    const railNet = (r) => { const n = conn.nets.find((x) => x.rails.has(r)); return n ? n.name : (r.startsWith('-') ? 'vm' : 'vp') + sname(r.replace(/^[+-]/, '')); };
     const opamps = {}, tubes = {};
     for (const p of doc.parts) {
       const v = p.props || {};
@@ -81,10 +84,10 @@
         }
         case 'fv1': add({ value: 'FV-1', footprint: FP.soic28, part: 'FV-1', desc: 'Spin Semiconductor FV-1 DSP (SOIC-28)', pins: Array.from({ length: 28 }, (_, i) => [String(i + 1), net(p, String(i + 1))]) }); break;
         case 'ota': add({ value: 'CA3080', footprint: FP.dip8, part: 'OTA', desc: 'OTA CA3080 (DIP-8; pins 1 and 8 not connected)', pins: Array.from({ length: 8 }, (_, i) => [String(i + 1), [1, 8].includes(i + 1) ? null : net(p, String(i + 1))]) }); break;
-        case 'opto': add({ value: 'LED/LDR', footprint: FP.hdr(4), part: 'Opto', offBoard: true, desc: `LED + LDR optocoupler (e.g. VTL5C3, or a 5 mm red LED and a GL5528 LDR face to face in black heatshrink): 1 LED +, 2 LED −, 3–4 LDR`, pins: [['1', net(p, 'a')], ['2', net(p, 'k')], ['3', net(p, 'r1')], ['4', net(p, 'r2')]] }); break;
-        case 'xfmr': add({ value: `1:${v.ratio}`, footprint: FP.hdr(4), part: 'Transformer', offBoard: true, desc: `Small audio transformer, about ${v.value}H primary, turns ratio 1:${v.ratio}: 1–2 primary, 3–4 secondary`, pins: [['1', net(p, 'p1')], ['2', net(p, 'p2')], ['3', net(p, 's1')], ['4', net(p, 's2')]] }); break;
+        case 'opto': add({ value: /^Fast/.test(v.speed) ? 'LED/LDR fast' : 'LED/LDR slow', footprint: FP.hdr(4), part: 'Opto', offBoard: true, desc: `LED + LDR optocoupler (e.g. VTL5C3, or a 5 mm red LED and a GL5528 LDR face to face in black heatshrink): 1 LED +, 2 LED −, 3–4 LDR`, pins: [['1', net(p, 'a')], ['2', net(p, 'k')], ['3', net(p, 'r1')], ['4', net(p, 'r2')]] }); break;
+        case 'xfmr': add({ value: `${v.value}H 1:${v.ratio}`, footprint: FP.hdr(4), part: 'Transformer', offBoard: true, desc: `Small audio transformer, about ${v.value}H primary, turns ratio 1:${v.ratio}: 1–2 primary, 3–4 secondary`, pins: [['1', net(p, 'p1')], ['2', net(p, 'p2')], ['3', net(p, 's1')], ['4', net(p, 's2')]] }); break;
         case 'triode': (tubes[v.model] = tubes[v.model] || []).push(p); break;
-        case 'bbd': add({ value: `BBD ${v.stages}`, footprint: FP.hdr(5), part: 'Module', offBoard: true, desc: `Bucket-brigade delay, ${v.stages} stages, with its clock driver (e.g. MN3207 + MN3102 for 1024 stages). Build it from the chips' datasheet application circuit; these pads are its IN, OUT, clock CV, V+ and GND`, pins: [['1', net(p, 'in')], ['2', net(p, 'out')], ['3', net(p, 'cv')], ['4', net(p, 'vdd')], ['5', net(p, 'gnd')]] }); break;
+        case 'bbd': add({ value: `BBD ${v.stages} ${v.fmin}-${v.fmax}`, footprint: FP.hdr(5), part: 'Module', offBoard: true, desc: `Bucket-brigade delay, ${v.stages} stages, with its clock driver (e.g. ${BBD_CHIP[v.stages] || 'a low-voltage BBD'} + MN3102).`.replace(/\.$/, '') + ` Build it from the chips' datasheet application circuit; these pads are its IN, OUT, clock CV, V+ and GND`, pins: [['1', net(p, 'in')], ['2', net(p, 'out')], ['3', net(p, 'cv')], ['4', net(p, 'vdd')], ['5', net(p, 'gnd')]] }); break;
         case 'echo': add({ value: 'PT2399', footprint: FP.hdr(5), part: 'Module', offBoard: true, desc: 'PT2399 echo chip with its datasheet support parts (DIP-16). These pads are its audio IN, OUT, TIME (the delay-resistor pin), 5 V and GND', pins: [['1', net(p, 'in')], ['2', net(p, 'out')], ['3', net(p, 'time')], ['4', net(p, 'vdd')], ['5', net(p, 'gnd')]] }); break;
         case 'eeprom': add({ value: '24LC32A', footprint: FP.dip8, part: '24LC32A', desc: 'EEPROM 24LC32A (DIP-8)', pins: Array.from({ length: 8 }, (_, i) => [String(i + 1), net(p, String(i + 1))]) }); break;
       }
@@ -116,7 +119,7 @@
     }
     // power connector: one pad per rail plus ground
     const g = conn.nets.find((n) => n.ground);
-    const used = railNames.filter((r) => railNet(r));
+    const used = railNames.filter((r) => comps.some((c) => c.pins.some(([, n]) => n === railNet(r))));
     if (used.length) comps.push({ ref: 'J_PWR', from: [], value: 'Power', footprint: FP.hdr(used.length + 1), part: 'Conn', desc: `Power input pads (${used.map((r) => r + ' V').join(', ')}, ground)`, pins: [...used.map((r, i) => [String(i + 1), railNet(r)]), [String(used.length + 1), g ? g.name : null]] });
     return comps;
   };
@@ -141,13 +144,18 @@
       case 'SW_SPDT': return 'SPDT toggle switch';
       case 'SW_SPST': return 'SPST toggle switch';
       case 'Crystal': return '32.768kHz crystal';
+      case 'OTA': return 'CA3080';
+      case 'Opto': return 'VTL5C3 optocoupler';
+      case 'Tube': return c.value + ' vacuum tube';
+      case 'Transformer': return 'audio transformer';
+      case 'Module': return /PT2399/.test(c.value) ? 'PT2399' : BBD_CHIP[(c.value.match(/\d+/) || [])[0]] || 'BBD delay';
       default: return c.value;
     }
   }
   W.bom = function (doc) {
     const rows = new Map();
     for (const c of W.packages(doc)) {
-      const k = c.desc.replace(/ \(".*?"\)/, '').replace(/: .*$/, '');
+      const k = c.desc.replace(/ \(".*?"\)/, '').replace(/: [A-Z]+\d+[A-Z]? is half.*$|: [A-Z]+\d+[A-Z]? \(.*$/, '');
       if (!rows.has(k)) rows.set(k, { desc: k, value: c.value, refs: [], qty: 0, term: searchTerm(c), part: c.part });
       const r = rows.get(k);
       r.qty++; r.refs.push(c.from.length ? c.from.join('+') : c.ref);
@@ -182,8 +190,9 @@
     const unique = (nm) => { let x = nm, k = 2; while (taken.has(x.toLowerCase())) x = `${nm}_${k++}`; taken.add(x.toLowerCase()); return x; };
     for (const [n, nodes] of nets) {
       // a pin on its own (an unused optional chip pin) gets KiCad's own 'unconnected' naming instead of a stray net
-      const name = unique(n === '0' ? 'GND' : nodes.length === 1 ? `unconnected-(${nodes[0][0]}-Pad${nodes[0][1]})` : n.replace(/^t_/, ''));
-      s += `    (net (code ${q(code++)}) (name ${q(name.startsWith('unconnected-') ? name : '/' + name)})\n${nodes.map(([r, p]) => `      (node (ref ${q(r)}) (pin ${q(p)}))`).join('\n')})\n`;
+      const rail = n.match(/^v([pm])(\d+)(?:_(\d+))?$/);
+      const name = unique(n === '0' ? 'GND' : rail ? `${rail[1] === 'p' ? '+' : '-'}${rail[2]}${rail[3] ? '.' + rail[3] : ''}V` : nodes.length === 1 ? `unconnected-(${nodes[0][0]}-Pad${nodes[0][1]})` : n.replace(/^t_/, ''));
+      s += `    (net (code ${q(code++)}) (name ${q(name.startsWith('unconnected-') || /^[+-][\d.]+V$|^GND$/.test(name) ? name : '/' + name)})\n${nodes.map(([r, p]) => `      (node (ref ${q(r)}) (pin ${q(p)}))`).join('\n')})\n`;
     }
     s += '  )\n)\n';
     return s;
@@ -191,7 +200,7 @@
 
   // ---------------- SPICE / LTspice netlist ----------------
   // parts that are not a single plain SPICE element; exported with a marker comment
-  const MARKED = new Set(['inductor', 'pot', 'reg', 'eeprom', 'crystal', 'spst', 'spdt', 'ota', 'opto', 'xfmr', 'triode', 'bbd', 'echo']);
+  const MARKED = new Set(['input', 'output', 'inductor', 'pot', 'reg', 'eeprom', 'crystal', 'spst', 'spdt', 'ota', 'opto', 'xfmr', 'triode', 'bbd', 'echo']);
   W.spiceExport = function (doc) {
     const inp = doc.parts.find((p) => p.type === 'input');
     const f0 = inp && W.parseValue(inp.props.freq) > 0 ? W.parseValue(inp.props.freq) : 220;
@@ -253,12 +262,12 @@
       try {
         const o = JSON.parse(m[1]);
         if (!W.PARTS[o.t]) continue;
-        marked.add(String(o.n).toLowerCase());
+        marked.add(String(o.n).replace(/[^A-Za-z0-9_]/g, '_').toLowerCase());
         items0.push({ type: o.t, name: o.n, nodes: o.pins, props: o.props || {} });
       } catch {}
     }
     // an element belongs to a marked part if its name (minus the type letter) is that part's name, optionally with _suffix
-    const ofMarked = (raw) => marked.has(raw.slice(1).split('_')[0].toLowerCase()) || marked.has(raw.slice(1).toLowerCase());
+    const ofMarked = (raw) => { const r = raw.slice(1).toLowerCase(); for (const m of marked) if (r === m || r.startsWith(m + '_')) return true; return false; };
     for (const l of lines) {
       const m = l.match(/^\s*\.model\s+(\S+)\s+([A-Za-z]+)/i);
       if (m) models[m[1].toLowerCase()] = m[2].toLowerCase();
@@ -287,7 +296,6 @@
       const vals = f.slice(3).join(' ');
       switch (k) {
         case 'R':
-          if (/_load$/i.test(name)) break; // Wamplame output-jack load
           items.push({ type: 'resistor', name, nodes: { 1: f[1], 2: f[2] }, props: { value: short(W.parseSpiceValue(f[3])) } }); break;
         case 'C': items.push({ type: 'capacitor', name, nodes: { 1: f[1], 2: f[2] }, props: { value: short(W.parseSpiceValue(f[3])) } }); break;
         case 'L': items.push({ type: 'inductor', name, nodes: { 1: f[1], 2: f[2] }, props: { value: short(W.parseSpiceValue(f[3])) } }); break;
@@ -341,7 +349,8 @@
     // output: a node called out/vout gets an output jack
     const allNodes = new Set(items.flatMap((i) => Object.values(i.nodes)));
     const outNode = [...allNodes].find((n) => /^v?out$/i.test(n));
-    if (outNode) items.push({ type: 'output', name: 'J_OUT', nodes: { i: outNode }, props: {} });
+    if (items.some((i) => i.type === 'output')) { /* output jacks came back from their markers */ }
+    else if (outNode) items.push({ type: 'output', name: 'J_OUT', nodes: { i: outNode }, props: {} });
     else warnings.push('No node called "out" was found, so no output jack was added.');
 
     if (!items.length) throw new Error('no parts were found in it');

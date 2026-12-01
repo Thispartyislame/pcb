@@ -60,6 +60,7 @@
     clearTimeout(saveT);
     $('#save-state').textContent = 'Saving…';
     saveT = setTimeout(() => {
+      if (W.tutorialActive && W.tutorialActive()) { $('#save-state').textContent = 'Lesson (your own circuit is kept)'; return; }
       try { localStorage.setItem(STORE, JSON.stringify(A.doc)); $('#save-state').textContent = 'Saved in this browser'; }
       catch { $('#save-state').textContent = A.doc.trace ? 'Not saved in the browser (the tracing picture is too big). Use File → Save file.' : 'Not saved (browser storage blocked). Use File → Save file.'; }
     }, 400);
@@ -473,15 +474,28 @@
     A.sel.clear();
     changed();
   }
-  // move wire ends that sit on a part's pins from old pin positions to new ones
-  function transformParts(parts, fn) {
+  // Which pins share a net, as a comparable string (used to check an edit didn't rewire anything).
+  function netSignature(doc) {
+    const c = W.connect(doc), groups = new Map();
+    for (const [k, n] of c.pinNet) { if (!groups.has(n)) groups.set(n, []); groups.get(n).push(k); }
+    return [...groups.values()].map((g) => g.sort().join(',')).sort().join('|');
+  }
+  // Rotate/flip parts without rewiring the circuit. If the pins only swap places (a flip, or a
+  // half turn) the wires stay put: swapping which end goes where is the point. Otherwise wire
+  // ends follow their pins; if that would break or short something (a junction at the pin, a pin
+  // landing on another), the wires stay and each moved pin gets a short new wire back to its old spot.
+  function transformParts(parts, fn, wiresToo = []) {
+    const sig0 = netSignature(A.doc);
+    const before = parts.map((p) => W.pinsOf(p).map((q) => [q.x, q.y]));
+    for (const w of A.doc.wires) { const n = wiresToo.find((x) => x.id === w.id); if (n) Object.assign(w, n); }
+    parts.forEach(fn);
+    const after = parts.map((p) => W.pinsOf(p).map((q) => [q.x, q.y]));
+    const K = ([x, y]) => x + ',' + y;
+    const sameSpots = wiresToo.length === 0 && JSON.stringify(before.flat().map(K).sort()) === JSON.stringify(after.flat().map(K).sort());
+    if (sameSpots) return;
     const moves = [];
-    for (const p of parts) {
-      const before = W.pinsOf(p).map((q) => [q.x, q.y]);
-      fn(p);
-      const after = W.pinsOf(p).map((q) => [q.x, q.y]);
-      before.forEach((b, i) => moves.push([b, after[i]]));
-    }
+    before.forEach((pins, j) => pins.forEach((b, i) => { if (K(b) !== K(after[j][i])) moves.push([b, after[j][i]]); }));
+    const saved = JSON.stringify(A.doc.wires);
     const moved = new Set();
     for (const w of A.doc.wires) {
       if (A.sel.has(w.id)) continue;
@@ -490,6 +504,11 @@
         if (w.x2 === bx && w.y2 === by && !moved.has(w.id + 'b')) { w.x2 = ax; w.y2 = ay; moved.add(w.id + 'b'); }
       }
     }
+    if (netSignature(A.doc) === sig0) return;
+    // put the wires back and bridge each moved pin to where it was
+    A.doc.wires = JSON.parse(saved);
+    for (const [b, a] of moves) if (pointIsConnected(b[0], b[1])) addWires(route(a[0], a[1], b[0], b[1]));
+    if (netSignature(A.doc) !== sig0) status('Careful: that changed which parts are connected. Press Ctrl Z to undo it.');
   }
   function selParts() { return A.doc.parts.filter((p) => A.sel.has(p.id)); }
   function rotateSel() {
@@ -498,8 +517,17 @@
     const ps = selParts();
     if (!ps.length) return;
     checkpoint();
-    transformParts(ps, (p) => (p.rot = ((p.rot || 0) + 1) % 4));
+    if (ps.length > 1) groupTransform(ps, ([x, y], [cx, cy]) => [cx - (y - cy), cy + (x - cx)], (p) => (p.rot = ((p.rot || 0) + 1) % 4));
+    else transformParts(ps, (p) => (p.rot = ((p.rot || 0) + 1) % 4));
     changed();
+  }
+  // several parts (and the wires selected with them) turn or mirror together, as one piece
+  function groupTransform(ps, mapPt, partFn) {
+    const xs = ps.map((p) => p.x), ys = ps.map((p) => p.y);
+    const c = [snap((Math.min(...xs) + Math.max(...xs)) / 2), snap((Math.min(...ys) + Math.max(...ys)) / 2)];
+    const ws = A.doc.wires.filter((w) => A.sel.has(w.id));
+    const newWires = ws.map((w) => { const [x1, y1] = mapPt([w.x1, w.y1], c), [x2, y2] = mapPt([w.x2, w.y2], c); return { ...w, x1, y1, x2, y2 }; });
+    transformParts(ps, (p) => { [p.x, p.y] = mapPt([p.x, p.y], c); partFn(p); }, newWires);
   }
   function flipSel(vertical) {
     if (A.mode === 'place') {
@@ -510,7 +538,9 @@
     const ps = selParts();
     if (!ps.length) return;
     checkpoint();
-    transformParts(ps, (p) => { p.flip = !p.flip; if (vertical) p.rot = ((p.rot || 0) + 2) % 4; });
+    const fl = (p) => { p.flip = !p.flip; if (vertical) p.rot = ((p.rot || 0) + 2) % 4; };
+    if (ps.length > 1) groupTransform(ps, ([x, y], [cx, cy]) => (vertical ? [x, 2 * cy - y] : [2 * cx - x, y]), fl);
+    else transformParts(ps, fl);
     changed();
   }
   function labelSide() {
@@ -527,7 +557,7 @@
     if (!ps.length && !ws.length) return false;
     A.clip = JSON.stringify({ parts: ps, wires: ws });
     A.pasteN = 0;
-    try { navigator.clipboard && navigator.clipboard.writeText(A.clip); } catch {}
+    try { if (navigator.clipboard) navigator.clipboard.writeText(A.clip).catch(() => {}); } catch {}
     return true;
   }
   function paste() {
@@ -668,7 +698,25 @@
     const d = drag;
     drag = null;
     if (d.kind === 'move') {
-      if (d.moved) { A.undo.push(d.snapshot); A.redo = []; tidyWires(); changed(); }
+      if (d.moved) {
+        A.undo.push(d.snapshot); A.redo = [];
+        // a wire stretched to follow a moved pin can pull away from a junction in its middle:
+        // if the connections changed, keep the old wires and bridge from each pin's old spot instead
+        if (netSignature(A.doc) !== netSignature(JSON.parse(d.snapshot))) {
+          const sig0 = netSignature(JSON.parse(d.snapshot));
+          for (const [w, end, px, py] of d.ends) { if (end === 1) { w.x1 = px; w.y1 = py; } else { w.x2 = px; w.y2 = py; } }
+          // bridge every moved pin whose old spot still connects to something (a wire, a junction, or another pin)
+          let wired = false;
+          for (const [p] of d.parts) for (const q of W.pinsOf(p)) { const ox = q.x - d.dx, oy = q.y - d.dy; if (pointIsConnected(ox, oy)) { wired = true; addWires(route(q.x, q.y, ox, oy)); } }
+          if (netSignature(A.doc) !== sig0) {
+            // a part that was wired in landed where it touches something else: put it back. (A loose part
+            // dropped onto a wire is fine: that's how you connect it.)
+            if (wired) { A.doc = JSON.parse(d.snapshot); A.undo.pop(); A.sel = new Set([...A.sel].filter((id) => A.doc.parts.some((p) => p.id === id) || A.doc.wires.some((w) => w.id === id))); status('Moved back: there, a pin would touch another wire and change the circuit. Drag it somewhere clear.'); }
+            else status('That connected the part where you dropped it.');
+          }
+        }
+        tidyWires(); changed();
+      }
     } else if (d.kind === 'box') {
       const [x1, y1, x2, y2] = A.box;
       const bx = [Math.min(x1, x2), Math.min(y1, y2), Math.max(x1, x2), Math.max(y1, y2)];
@@ -815,7 +863,7 @@
       s += '<h4>Knobs &amp; switches</h4>';
       for (const p of knobs) {
         const label = W.esc(p.props.knobName || p.name);
-        if (p.type === 'pot') s += field(label, `<div class="knob"><input type="range" min="0" max="100" data-kid="${p.id}" value="${Math.round(p.props.pos * 100)}"><span>${Math.round(p.props.pos * 100)}%</span></div>`);
+        if (p.type === 'pot') s += field(label, `<div class="knob"><input type="range" min="0" max="100" aria-label="${label} knob" data-kid="${p.id}" value="${Math.round(p.props.pos * 100)}"><span>${Math.round(p.props.pos * 100)}%</span></div>`);
         else s += field(label, `<select data-kid="${p.id}">${['A', 'B'].map((o) => `<option${o === p.props.pos ? ' selected' : ''}>${o}</option>`).join('')}</select>`);
       }
     }
@@ -958,7 +1006,8 @@
     if (!opts.keepUndo) { A.undo = []; A.redo = []; }
     changed({ noRun: true });
     fit();
-    if (A.hasRun && $('#live').checked) run();
+    // simulate straight away (with Live ticked); at start-up this waits until the simulator has loaded
+    if ($('#live').checked) { if (A.engineReady) run(); else A.runWhenReady = true; }
   }
   function saveFile() {
     const blob = new Blob([JSON.stringify(A.doc, null, 1)], { type: 'application/json' });
@@ -1035,6 +1084,13 @@
     fit();
     if (A.hasRun && $('#live').checked) run();
   };
+  // leaving a lesson: bring back the circuit that was there before (or keep the lesson's result, with Ctrl Z to get it back)
+  A.tutorialRestore = (savedJson, keepCurrent) => {
+    if (!savedJson) return;
+    if (keepCurrent) { A.undo = [savedJson]; A.redo = []; changed({ noRun: true }); return; }
+    loadDoc(JSON.parse(savedJson));
+  };
+  A.docJson = () => JSON.stringify(A.doc);
   A.loadExternal = (doc) => { checkpoint(); loadDoc(JSON.parse(JSON.stringify(doc)), { keepUndo: true }); run(); };
 
   // ---------------- tracing over a picture ----------------
@@ -1239,6 +1295,13 @@
     if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); saveFile(); return; }
     if (typing) { if (e.key === 'Escape') document.activeElement.blur(); return; }
     const k = e.key.toLowerCase();
+    const onControl = document.activeElement && document.activeElement !== document.body && document.activeElement !== svg && /BUTTON|A|SUMMARY/.test(document.activeElement.tagName);
+    if (k === 'escape' && document.querySelector('.menu.open')) { document.querySelectorAll('.menu.open').forEach((m) => m.classList.remove('open')); return; }
+    if ((e.code === 'Space' || k === 'enter') && onControl) return; // let the focused button do its job
+    if (k === 'enter' && A.mode === 'place' && A.placing) { // keyboard placing: put it in the middle of the view
+      const r = svg.getBoundingClientRect(), c = [snap((r.width / 2 - A.view.tx) / A.view.s), snap((r.height / 2 - A.view.ty) / A.view.s)];
+      placePart(A.placing.type, c[0], c[1], A.placing.rot || 0, A.placing.flip || false); setMode('select'); e.preventDefault(); return;
+    }
     if (mod) {
       if (k === 'z' && e.shiftKey) { e.preventDefault(); redo(); }
       else if (k === 'z') { e.preventDefault(); undo(); }
@@ -1363,7 +1426,7 @@
   // ---------------- engine ----------------
   W.engineLoaded = async () => {
     $('#engine').textContent = 'Starting simulator…';
-    try { await W.sim.start(); $('#engine').textContent = 'Simulator ready'; $('#engine').className = 'ok-t'; }
+    try { await W.sim.start(); $('#engine').textContent = 'Simulator ready'; $('#engine').className = 'ok-t'; A.engineReady = true; if (A.runWhenReady) { A.runWhenReady = false; run(); } }
     catch (e) { W.engineFailed(e); }
   };
   W.engineFailed = (e) => {

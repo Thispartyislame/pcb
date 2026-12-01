@@ -33,7 +33,8 @@
       const r = Math.floor(i / perRow), c = i % perRow, n = Math.min(perRow, knobs.length - r * perRow);
       const cx = W0 / 2 + (c - (n - 1) / 2) * (W0 / (n + 0.4)), cy = 72 + r * (kr * 2 + 30);
       const v = +p.props.pos;
-      s += `<g class="pedal-knob${interactive ? ' live' : ''}" data-knob="${p.id}" transform="translate(${cx} ${cy})">
+      const kn = W.esc(p.props.knobName || p.name);
+      s += `<g class="pedal-knob${interactive ? ' live' : ''}" data-knob="${p.id}" transform="translate(${cx} ${cy})"${interactive ? ` tabindex="0" role="slider" aria-label="${kn}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(v * 100)}"` : ''}>
         <circle r="${kr + 4}" fill="rgba(0,0,0,.18)"/><circle r="${kr}" fill="url(#${u}k)" stroke="#000" stroke-width="1"/>
         <line x1="0" y1="${-kr + 3}" x2="0" y2="${-kr * 0.35}" stroke="#fff" stroke-width="2.6" stroke-linecap="round" transform="rotate(${ang(v)})" class="knob-ptr"/>
         <text y="${kr + 13}" text-anchor="middle" class="pedal-txt">${W.esc((p.props.knobName || p.name).toUpperCase())}</text></g>`;
@@ -41,7 +42,7 @@
     const sy = 72 + rows * (kr * 2 + 30) + (sw.length ? 4 : 0);
     sw.forEach((p, i) => {
       const cx = W0 / 2 + (i - (sw.length - 1) / 2) * 60, up = p.type === 'spdt' ? p.props.pos === 'A' : p.props.pos === 'Closed';
-      s += `<g class="pedal-switch${interactive ? ' live' : ''}" data-switch="${p.id}" transform="translate(${cx} ${sy})"><rect x="-9" y="-6" width="18" height="12" rx="3" fill="#222"/>
+      s += `<g class="pedal-switch${interactive ? ' live' : ''}" data-switch="${p.id}" transform="translate(${cx} ${sy})"${interactive ? ` tabindex="0" role="button" aria-label="${W.esc(p.props.knobName || p.name)} switch: ${W.esc(p.props.pos)}"` : ''}><rect x="-9" y="-6" width="18" height="12" rx="3" fill="#222"/>
         <line x1="0" y1="0" x2="0" y2="${up ? -14 : 14}" stroke="#ddd" stroke-width="4" stroke-linecap="round"/>
         <text y="24" text-anchor="middle" class="pedal-txt">${W.esc((p.props.knobName || p.name).toUpperCase())}</text></g>`;
     });
@@ -50,7 +51,7 @@
     let lines = [name];
     if (name.length > 18) { const sp = [...name.matchAll(/ /g)].map((m) => m.index); const mid = sp.sort((a, b) => Math.abs(a - name.length / 2) - Math.abs(b - name.length / 2))[0]; if (mid) lines = [name.slice(0, mid), name.slice(mid + 1)]; }
     s += lines.map((l, i) => `<text x="${W0 / 2}" y="${H0 - 92 - (lines.length - 1) * 9 + i * 18}" text-anchor="middle" class="pedal-name">${W.esc(l.length > 20 ? l.slice(0, 19) + '…' : l)}</text>`).join('') + `
-      <g class="pedal-foot${interactive ? ' live' : ''}" data-foot="1"><circle cx="${W0 / 2}" cy="${H0 - 48}" r="22" fill="url(#${u}f)" stroke="#555" stroke-width="2"/><circle cx="${W0 / 2}" cy="${H0 - 48}" r="12" fill="none" stroke="#777"/></g></svg>`;
+      <g class="pedal-foot${interactive ? ' live' : ''}" data-foot="1"${interactive ? ` tabindex="0" role="button" aria-label="Footswitch: pedal ${on ? 'on' : 'off'}"` : ''}><circle cx="${W0 / 2}" cy="${H0 - 48}" r="22" fill="url(#${u}f)" stroke="#555" stroke-width="2"/><circle cx="${W0 / 2}" cy="${H0 - 48}" r="12" fill="none" stroke="#777"/></g></svg>`;
     return s;
   }
   W.pedalSvg = pedalSvg;
@@ -94,9 +95,9 @@
     el.innerHTML = `<div class="home-inner">
       <div class="home-hero"><div class="home-logo">Wamplame</div><p>Guitar pedals you can play, understand and build.</p></div>
       <div class="home-cards">
-        <button class="home-card" data-h="play"><div class="hc-art">${pedalSvg(W.STARTERS[0].doc(), { width: 110 })}</div><b>Play a pedal</b><span>Pick a classic pedal, turn its knobs and hear it, with built-in guitar or your own.</span></button>
-        <button class="home-card" data-h="learn"><div class="hc-art">${learnArt()}</div><b>Learn to build one</b><span>Step-by-step lessons: put each part in place yourself and find out what it does.</span></button>
-        <button class="home-card" data-h="design"><div class="hc-art">${designArt()}</div><b>Design your own</b><span>The full workbench: draw any circuit, simulate it, then get a parts list and board layout.</span></button>
+        <button class="home-card" data-h="play"><div class="hc-art" aria-hidden="true">${pedalSvg(W.STARTERS[0].doc(), { width: 110 })}</div><b>Play a pedal</b><span>Pick a classic pedal, turn its knobs and hear it, with built-in guitar or your own.</span></button>
+        <button class="home-card" data-h="learn"><div class="hc-art" aria-hidden="true">${learnArt()}</div><b>Learn to build one</b><span>Step-by-step lessons: put each part in place yourself and find out what it does.</span></button>
+        <button class="home-card" data-h="design"><div class="hc-art" aria-hidden="true">${designArt()}</div><b>Design your own</b><span>The full workbench: draw any circuit, simulate it, then get a parts list and board layout.</span></button>
       </div>
       <div class="home-links"><button data-h="guitar">🎸 Plug in your guitar</button><button data-h="open">📂 Open a saved circuit</button><button data-h="tour">❓ Show me around the workbench</button></div>
       <label class="chk home-start"><input type="checkbox" id="home-start"${show ? ' checked' : ''}> Show this screen when Wamplame starts</label>
@@ -118,7 +119,7 @@
   function gallery() {
     const el = $('#home');
     el.innerHTML = `<div class="home-inner"><div class="home-bar"><button data-g="back">← Back</button><b>Pick a pedal</b><span></span></div>
-      <div class="gallery">${W.STARTERS.map((s, i) => `<button class="gal-item" data-g="${i}">${pedalSvg(s.doc(), { width: 150 })}<b>${W.esc(s.name)}</b>${noKnobs(s) ? '<span class="gal-note">No knobs: just switch it on and play</span>' : ''}<span>${W.esc(s.about)}</span></button>`).join('')}</div>
+      <div class="gallery">${W.STARTERS.map((s, i) => `<button class="gal-item" data-g="${i}"><span aria-hidden="true">${pedalSvg(s.doc(), { width: 150 })}</span><b>${W.esc(s.name)}</b>${noKnobs(s) ? '<span class="gal-note">No knobs: just switch it on and play</span>' : ''}<span>${W.esc(s.about)}</span></button>`).join('')}</div>
       <p class="note">Each one is a real, working circuit you can open, change and build. Names are generic: these are original drawings of classic circuit ideas.</p></div>`;
     focusFirst(el, '.gal-item');
     el.onclick = (e) => {
@@ -148,6 +149,12 @@
     const open = ['#home', '#pedalview'].some((s) => { const e = $(s); return e && !e.hidden; });
     for (const s of ['header.top', 'main', 'footer.status']) { const e = $(s); if (e) e.inert = open; }
   }
+  addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || !$('#modal').hidden) return;
+    const pv = $('#pedalview'), hm = $('#home');
+    if (pv && !pv.hidden) { stop(true); pv.hidden = true; }
+    else if (hm && !hm.hidden) hm.hidden = true;
+  });
   new MutationObserver(syncCover).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['hidden'] });
 
   // ---------------- pedal view ----------------
@@ -158,7 +165,7 @@
   const P = { on: true, playing: null, cache: new Map(), dryCache: new Map(), job: null, timer: 0 };
   const CLIP_SECS = 4;
   // the whole circuit is in the key (values, wiring, supply), so any change re-renders instead of replaying old audio
-  const dryKeyOf = () => JSON.stringify({ clip: $('#pv-src').value, amp: $('#pv-amp').value, lvl: $('#pv-level').value, f: $('#pv-src').value === 'file' ? AI().S.fileName : '' });
+  const dryKeyOf = () => JSON.stringify({ clip: $('#pv-src').value, amp: $('#pv-amp').value, lvl: $('#pv-level').value, f: $('#pv-src').value === 'file' ? AI().S.fileName : '', room: !!($('#au-room') && $('#au-room').checked) });
   const keyOf = () => { const d = W.app.doc; return JSON.stringify({ parts: d.parts.map((p) => [p.type, p.x, p.y, p.rot, p.flip, p.props]), wires: d.wires, pw: d.power, cp: d.customPower, dry: dryKeyOf() }); };
   function pedal() {
     let el = $('#pedalview');
@@ -211,21 +218,28 @@
         g.addEventListener('pointermove', mv); g.addEventListener('pointerup', up);
       });
       g.addEventListener('wheel', (e) => { e.preventDefault(); const p0 = W.app.doc.parts.find((p) => p.id === id); set(+p0.props.pos - Math.sign(e.deltaY) * 0.05); }, { passive: false });
+      g.addEventListener('keydown', (e) => {
+        const p0 = W.app.doc.parts.find((p) => p.id === id), step = { ArrowUp: 0.05, ArrowRight: 0.05, ArrowDown: -0.05, ArrowLeft: -0.05, PageUp: 0.2, PageDown: -0.2 }[e.key];
+        if (step == null && e.key !== 'Home' && e.key !== 'End') return;
+        e.preventDefault(); set(e.key === 'Home' ? 0 : e.key === 'End' ? 1 : +p0.props.pos + step); g.setAttribute('aria-valuenow', Math.round(+p0.props.pos * 100));
+      });
     });
     box.querySelectorAll('[data-switch]').forEach((g) => g.addEventListener('click', () => {
       const p = W.app.doc.parts.find((q) => q.id === g.dataset.switch);
       W.app.setKnob(p.id, p.type === 'spdt' ? (p.props.pos === 'A' ? 'B' : 'A') : (p.props.pos === 'Closed' ? 'Open' : 'Closed'));
       drawPedal(); onKnob();
     }));
+    // Enter or Space presses a focused switch or the footswitch, like a click
+    box.querySelectorAll('[data-switch], [data-foot]').forEach((g) => g.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); g.dispatchEvent(new MouseEvent('click', { bubbles: true })); } }));
     const foot = box.querySelector('[data-foot]');
-    foot.addEventListener('click', () => { P.on = !P.on; setGains(); drawPedal(); msg(!P.on ? 'Pedal off (bypassed): you hear the guitar straight into the amp.' : P.playing && !P.playing.a ? 'Pedal on: its sound fades in as soon as the circuit is simulated.' : 'Pedal on.'); });
+    foot.addEventListener('click', () => { const hadFocus = document.activeElement === foot; P.on = !P.on; setGains(); drawPedal(); if (hadFocus) { const f = $('#pv-pedal [data-foot]'); if (f) f.focus(); } msg(!P.on ? 'Pedal off (bypassed): you hear the guitar straight into the amp.' : P.playing && !P.playing.a ? 'Pedal on: its sound fades in as soon as the circuit is simulated.' : 'Pedal on.'); });
   }
   function onKnob() {
     // wait until the knob settles, then re-simulate in the background
     clearTimeout(P.timer);
     if (!P.playing) return;
     const hit = P.cache.get(keyOf());
-    if (hit) { useWet(hit); return; }
+    if (hit) { useWet(hit); settle(hit); return; }
     status('Knob moved: working out the new sound…');
     P.timer = setTimeout(update, 450);
   }
@@ -247,17 +261,24 @@
     return d;
   }
 
+  // after jumping to a cached sound: stop work on other settings, and finish this one if only the quick version exists
+  function settle(hit) {
+    if (P.job && P.job.key !== keyOf()) { P.job.cancel = true; P.job = null; progress(null); }
+    if (hit.q !== 'best') update();
+  }
   async function play() {
     const c = AI().ac(); if (c.state === 'suspended') await c.resume();
     stop(true);
+    const tok = P.tok;
     $('#pv-play').textContent = '■ Stop';
     const d = await getDry();
+    if (tok !== P.tok) return; // stopped (or Play pressed again) while the guitar loop was being prepared
     const lim = c.createDynamicsCompressor(); lim.threshold.value = -3; lim.ratio.value = 20; lim.attack.value = 0.002; lim.release.value = 0.1; lim.connect(c.destination);
     const b = loop(d.dry, lim, c.currentTime + 0.05);
     P.playing = { b, a: null, lim, t0: b.t0, dur: d.dry.length / R, norm: d.norm, dryNorm: d.norm, wetKey: null };
     setGains();
     const hit = P.cache.get(keyOf());
-    if (hit) { useWet(hit); return; }
+    if (hit) { useWet(hit); settle(hit); return; }
     msg(P.on ? 'Playing your guitar with the pedal bypassed while the circuit warms up…' : 'Playing with the pedal off. Click the footswitch to turn it on.');
     update();
   }
@@ -298,7 +319,7 @@
     const key = keyOf();
     if (P.job && P.job.key === key) return; // already on it
     if (P.job) P.job.cancel = true;
-    const job = { key, cancel: false };
+    const job = { key, cancel: false, doc: JSON.parse(JSON.stringify(W.app.doc)) }; // the circuit exactly as the key describes it
     P.job = job;
     try {
       const d = await getDry();
@@ -307,7 +328,7 @@
         if (have && (have.q === 'best' || q === 'fast')) { if (P.playing && P.playing.wetKey !== key + have.q) useWet(have); continue; }
         const first = q === 'fast';
         if (first) status('Simulating the circuit…');
-        const out = await W.renderCircuit(W.app.doc, d.x, q, (f) => { if (P.job === job) { progress(f); if (first) status(`Simulating the circuit… ${Math.round(f * 100)}%`); } }, () => job.cancel || P.job !== job);
+        const out = await W.renderCircuit(job.doc, d.x, q, (f) => { if (P.job === job) { progress(f); if (first) status(`Simulating the circuit… ${Math.round(f * 100)}%`); } }, () => job.cancel || P.job !== job);
         const wet = await AI().runAmp(d.amp, out, 0, null, () => false);
         const pair = { wet, norm: 0.1 / Math.max(1e-6, W.dsp.rms(wet)), q, key: key + q };
         P.cache.set(key, pair);
@@ -322,6 +343,7 @@
     }
   }
   function stop(cancel) {
+    P.tok = (P.tok || 0) + 1;
     clearTimeout(P.timer);
     if (cancel && P.job) { P.job.cancel = true; P.job = null; progress(null); }
     if (P.playing) { for (const n of [P.playing.a, P.playing.b]) if (n) try { n.s.stop(); } catch {} try { P.playing.lim.disconnect(); } catch {} P.playing = null; }

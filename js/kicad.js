@@ -52,6 +52,8 @@
     if (/^(gnd|gnda|gndd|gndref|gndpwr|earth|0v?|vss|agnd|dgnd)$/i.test(s)) return 0;
     let m = s.match(/^([+-])?(\d+)(?:[.vV,](\d+))?\s*v?$/i);
     if (m && (m[1] || /v/i.test(s))) { const v = parseFloat(m[2] + (m[3] ? '.' + m[3] : '')); return m[1] === '-' ? -v : v; }
+    const wr = s.match(/^v([pm])(\d+)(?:_(\d+))?$/i);
+    if (wr) { const v = parseFloat(wr[2] + (wr[3] ? '.' + wr[3] : '')); return wr[1].toLowerCase() === 'm' ? -v : v; }
     if (/^(vcc|vdd|v\+|vbat|vin|9v|\+?vs)$/i.test(s)) return 'assume';
     if (/^(vee|v-|-vs)$/i.test(s)) return 'assumeNeg';
     return null;
@@ -85,13 +87,21 @@
       return { type: 'diode', props: { model: led ? (/green|grn/i.test(V) ? 'LED (green)' : 'LED (red)') : matchModel('diode', V + ' ' + L, '1N4148') }, map: { [k]: 'k', [a]: 'a' } };
     }
     if (names.includes('B') && names.includes('C') && names.includes('E')) {
-      const pnp = /pnp|2n3906|2n5087|bc55[6-9]|ac12|2n404|oc7/.test(L + ' ' + V.toLowerCase());
+      const pnp = /pnp|2n3906|2n5087|bc55[6-9]|bc56[0-9]|ac12|2n404|oc[4-7]\d/.test(L + ' ' + V.toLowerCase()) || (!!matchModel('pnp', V + ' ' + L, null) && !matchModel('npn', V + ' ' + L, null));
       return { type: pnp ? 'pnp' : 'npn', props: { model: matchModel(pnp ? 'pnp' : 'npn', V + ' ' + L, pnp ? '2N3906' : '2N3904') }, map: { [byName('B')]: 'b', [byName('C')]: 'c', [byName('E')]: 'e' } };
     }
     if (names.includes('G') && names.includes('D') && names.includes('S')) {
       const jfet = /jfet|njf|j20|j11|2n54|2n58|mpf|jf|q_nj/.test(L + ' ' + V.toLowerCase());
       if (/pjf|pmos|q_pj|q_pmos/.test(L)) return { skip: true, why: 'P-channel FETs are not supported yet' };
       return { type: jfet ? 'njf' : 'nmos', props: { model: jfet ? matchModel('njf', V + ' ' + L, 'J201') : matchModel('nmos', V + ' ' + L, 'BS170') }, map: { [byName('G')]: 'g', [byName('D')]: 'd', [byName('S')]: 's' } };
+    }
+    // OTA (CA3080): pins by their real numbers (2 -, 3 +, 4 V-, 5 IABC, 6 out, 7 V+)
+    if (/ca3080|ota\b/i.test(L + ' ' + V) && nums.includes('5') && nums.includes('6')) return { type: 'ota', props: {}, map: Object.fromEntries(['2', '3', '4', '5', '6', '7'].filter((n) => nums.includes(n)).map((n) => [n, n])) };
+    // triode section of a 12AX7-family tube (plate/anode, grid, cathode); the heater unit is skipped
+    if (/ecc8[1-3]|12a[xtu]7|triode|valve/i.test(L + ' ' + V)) {
+      const pa = byName('P') || byName('A') || byName('PLATE') || byName('ANODE'), gg = byName('G') || byName('GRID'), kk = byName('K') || byName('CATHODE');
+      if (pa && gg && kk) return { type: 'triode', props: { model: /ecc81|12at7/i.test(L + V) ? '12AT7' : /ecc82|12au7/i.test(L + V) ? '12AU7' : '12AX7' }, map: { [pa]: 'p', [gg]: 'g', [kk]: 'k' } };
+      return { skip: true, why: 'tube heater (not simulated; wire it separately)' };
     }
     // op-amp unit: +, - and an output
     const plus = pins.find((p) => p.name === '+'), minus = pins.find((p) => p.name === '-');
@@ -215,7 +225,7 @@
       if (nm && nm.startsWith('PWR:')) {
         const pv = powerVolts(nm.slice(4));
         if (pv === 0) return '0';
-        if (pv === 'assume' || pv === 'assumeNeg') { assumed = true; const v = pv === 'assume' ? 9 : -9; supplies['pwr_' + nm.slice(4)] = v; return 'pwr_' + nm.slice(4); }
+        if (pv === 'assume' || pv === 'assumeNeg') { if (!assumed) warnings.push('A supply called VCC (or similar) was assumed to be +9 V (VEE: -9 V).'); assumed = true; const v = pv === 'assume' ? 9 : -9; supplies['pwr_' + nm.slice(4)] = v; return 'pwr_' + nm.slice(4); }
         if (typeof pv === 'number') { supplies['pwr_' + nm.slice(4)] = pv; return 'pwr_' + nm.slice(4); }
         warnings.push(`The power symbol "${nm.slice(4)}" isn't a supply voltage Wamplame recognises; it became a named connection. Make sure something drives it (for example a VREF divider).`);
         return nm.slice(4);
@@ -223,7 +233,6 @@
       if (nm && nm.startsWith('LBL:')) return nm.slice(4);
       return 'k' + r.replace(/[^0-9]/g, '_');
     };
-    if (assumed) warnings.push('A supply called VCC (or similar) was assumed to be +9 V.');
 
     // parts
     const items = [];
@@ -362,7 +371,7 @@
       const fpName = str(f[1]) || '';
       let ref = prop(f, 'Reference'), value = prop(f, 'Value');
       if (!ref) for (const t of kids(f, 'fp_text')) { if (str(t[1]) === 'reference') ref = str(t[2]); if (str(t[1]) === 'value') value = str(t[2]); }
-      if (!ref || ref.startsWith('#')) continue;
+      if (!ref || ref.startsWith('#') || /^J_PWR$/i.test(ref)) continue; // our own power pads: supplies come from the net names
       const pads = kids(f, 'pad').map((p) => ({ number: str(p[1]), net: norm(netOfPad(p)) })).filter((p) => p.number);
       const R = ref.toUpperCase(), V = String(value || ''), F = fpName.toLowerCase();
       const pad = (n) => (pads.find((p) => p.number === String(n)) || {}).net;
@@ -375,7 +384,7 @@
       else if (/^(D|LED)\d/.test(R)) { const led = /led/.test(F) || /led/i.test(V); it = { type: 'diode', nodes: { k: pad(1), a: pad(2) }, props: { model: led ? 'LED (red)' : matchModel('diode', V, '1N4148') } }; }
       else if (/^Q\d/.test(R)) {
         const m = V.toUpperCase();
-        let kind = /J20|J11|2N54|2N58|MPF|JFET/.test(m) ? 'njf' : /BS170|2N7000|MOSFET/.test(m) ? 'nmos' : /2N3906|2N5087|BC55[6-9]|AC12|PNP/.test(m) ? 'pnp' : 'npn';
+        let kind = ['njf', 'nmos', 'pnp', 'npn'].find((k) => matchModel(k, V, null)) || (/J20|J11|2N54|2N58|2N59|MPF|JFET/.test(m) ? 'njf' : /BS170|2N7000|MOSFET/.test(m) ? 'nmos' : /2N3906|2N5087|BC55[6-9]|BC56\d|AC12|OC[4-7]\d|PNP/.test(m) ? 'pnp' : 'npn');
         const model = matchModel(kind, V, { npn: '2N3904', pnp: '2N3906', njf: 'J201', nmos: 'BS170' }[kind]);
         const order = W.TO92[model] || (kind === 'njf' || kind === 'nmos' ? 'dsg' : 'ebc');
         if (!W.TO92[model] || !matchModel(kind, V, null)) warnings.push(`${ref} (${V || 'transistor'}): lead order assumed ${order.toUpperCase().split('').join('-')}. Check it.`);
@@ -385,21 +394,26 @@
         if (/FV-?1/i.test(V)) { const nodes = {}; for (let i = 1; i <= 28; i++) nodes[i] = pad(i); it = { type: 'fv1', nodes, props: {} }; }
         else if (/24LC|24C/i.test(V)) { const nodes = {}; for (let i = 1; i <= 8; i++) nodes[i] = pad(i); it = { type: 'eeprom', nodes, props: {} }; }
         else if (/CA3080/i.test(V)) { const nodes = {}; for (const i of [2, 3, 4, 5, 6, 7]) nodes[i] = pad(i); it = { type: 'ota', nodes, props: {} }; }
-        else if (/^BBD/i.test(V)) it = { type: 'bbd', nodes: { in: pad(1), out: pad(2), cv: pad(3), vdd: pad(4), gnd: pad(5) }, props: { stages: (V.match(/(512|1024|2048|4096)/) || [])[1] || '1024' } };
+        else if (/^BBD/i.test(V)) { const f = V.match(/([\d.]+k?)-([\d.]+k?)/i); it = { type: 'bbd', nodes: { in: pad(1), out: pad(2), cv: pad(3), vdd: pad(4), gnd: pad(5) }, props: { stages: (V.match(/(512|1024|2048|4096)/) || [])[1] || '1024', ...(f ? { fmin: f[1], fmax: f[2] } : {}) } }; }
         else if (/PT2399/i.test(V)) it = { type: 'echo', nodes: { in: pad(1), out: pad(2), time: pad(3), vdd: pad(4), gnd: pad(5) }, props: {} };
         else if (/78L|LM78|1117/i.test(V)) it = { type: 'reg', nodes: /1117/.test(V) ? { gnd: pad(1), out: pad(2), in: pad(3) } : { out: pad(1), gnd: pad(2), in: pad(3) }, props: { model: /05/.test(V) ? '78L05 (5 V)' : /1117/.test(V) ? 'LM1117-3.3 (3.3 V)' : '78L33 (3.3 V)' } };
         else if (/TL07[24]|TL08[24]|4558|5532|LM358|OPA2|NE5532|MC1458|LM1458|TL062|LF353|RC4558|OPA1652|OPA2134/i.test(V)) {
           const model = matchModel('opamp', V, 'TL072');
           items.push({ type: 'opamp', name: ref + 'A', nodes: { o: pad(1), '-': pad(2), '+': pad(3) }, props: { model } });
+          const used = (n) => pad(n) && !String(pad(n)).startsWith('nc_');
+          if (!(used(5) || used(6) || used(7))) continue; // half B not used
           it = { type: 'opamp', nameSuffix: 'B', nodes: { o: pad(7), '-': pad(6), '+': pad(5) }, props: { model } };
         } else if (/TL071|LM741|OPA1|NE5534|TL061/i.test(V)) it = { type: 'opamp', nodes: { '-': pad(2), '+': pad(3), o: pad(6) }, props: { model: matchModel('opamp', V, 'TL072') } };
-      } else if (/^OC\d/.test(R)) it = { type: 'opto', nodes: { a: pad(1), k: pad(2), r1: pad(3), r2: pad(4) }, props: {} };
-      else if (/^T\d/.test(R) && pads.length === 4) it = { type: 'xfmr', nodes: { p1: pad(1), p2: pad(2), s1: pad(3), s2: pad(4) }, props: { ratio: (V.match(/1:([\d.]+)/) || [])[1] || '1' } };
+      } else if (/^OC\d/.test(R)) it = { type: 'opto', nodes: { a: pad(1), k: pad(2), r1: pad(3), r2: pad(4) }, props: /fast/i.test(V) ? { speed: 'Fast' } : {} };
+      else if (/^T\d/.test(R) && pads.length === 4) it = { type: 'xfmr', nodes: { p1: pad(1), p2: pad(2), s1: pad(3), s2: pad(4) }, props: { ratio: (V.match(/1:([\d.]+)/) || [])[1] || '1', ...(V.match(/([\d.]+[munpk]?)H/) ? { value: V.match(/([\d.]+[munpk]?)H/)[1] } : {}) } };
+      else if (/^SW\d/.test(R) && pads.length === 3) it = { type: 'spdt', nodes: { a: pad(1), c: pad(2), b: pad(3) }, props: {} };
+      else if (/^SW\d/.test(R) && pads.length === 2) it = { type: 'spst', nodes: { 1: pad(1), 2: pad(2) }, props: {} };
+      else if (/^Y\d/.test(R) && pads.length === 2) it = { type: 'crystal', nodes: { 1: pad(1), 2: pad(2) }, props: { value: (V.match(/[\d.]+[kM]?/) || ['32.768k'])[0] } };
       else if (/^V\d/.test(R) && /12A[XTU]7|ECC8[123]/i.test(V)) {
         const model = /12AT7|ECC81/i.test(V) ? '12AT7' : /12AU7|ECC82/i.test(V) ? '12AU7' : '12AX7';
         if (pad(6) || pad(7) || pad(8)) items.push({ type: 'triode', name: ref + 'B', nodes: { p: pad(6), g: pad(7), k: pad(8) }, props: { model } });
         it = { type: 'triode', nameSuffix: 'A', nodes: { p: pad(1), g: pad(2), k: pad(3) }, props: { model } };
-      } else if (/^(J|JACK)\d/.test(R) && /jack|audio|switchcraft|1\/4|6\.35|neutrik|cliff/i.test(F + V)) { jacks.push({ ref, pads, x: at[0] }); continue; }
+      } else if (/^(J|JACK)\d/.test(R) && (/jack|audio|switchcraft|1\/4|6\.35|neutrik|cliff/i.test(F + V) || /^(IN|OUT)$/i.test(V))) { jacks.push({ ref, pads, x: at[0], role: /^(IN|OUT)$/i.test(V) ? V.toUpperCase() : null }); continue; }
       if (!it) { skipped.push(`${ref}${V ? ' ' + V : ''}`); continue; }
       for (const k of Object.keys(it.nodes)) if (it.nodes[k] == null || String(it.nodes[k]).startsWith('nc_')) delete it.nodes[k];
       items.push({ name: ref + (it.nameSuffix || ''), ...it });
@@ -407,7 +421,7 @@
     jacks.sort((a, b) => a.x - b.x).forEach((j, i, all) => {
       const sig = j.pads.find((p) => p.net && p.net !== '0' && !p.net.startsWith('nc_'));
       if (!sig) return;
-      const isOut = /out/i.test(sig.net) || (!/in/i.test(sig.net) && i === all.length - 1 && all.length > 1);
+      const isOut = j.role ? j.role === 'OUT' : /out/i.test(sig.net) || (!/in/i.test(sig.net) && i === all.length - 1 && all.length > 1);
       items.push({ type: isOut ? 'output' : 'input', name: j.ref, nodes: { [isOut ? 'i' : 'o']: sig.net }, props: {} });
     });
     if (skipped.length) warnings.push('Left out (not a part type Wamplame knows, or off-board): ' + skipped.join(', ') + '.');
