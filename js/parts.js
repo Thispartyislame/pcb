@@ -50,13 +50,13 @@
     },
     // Op-amps: gain-bandwidth, how close the output gets to each rail, input type
     opamp: {
-      'TL072': { gbw: 3e6, dhi: 1.5, dlo: 1.5 },
-      'JRC4558': { gbw: 3e6, dhi: 1.0, dlo: 1.0 },
-      'NE5532': { gbw: 10e6, dhi: 1.5, dlo: 1.5 },
-      'LM358': { gbw: 1e6, dhi: 1.5, dlo: 0.02 },
-      'OPA2134': { gbw: 8e6, dhi: 1.0, dlo: 1.0 },
-      'TL062 (low power)': { gbw: 1e6, dhi: 1.5, dlo: 1.5 },
-      'Rail-to-rail (generic)': { gbw: 2e6, dhi: 0.05, dlo: 0.05 },
+      'TL072': { gbw: 3e6, dhi: 1.5, dlo: 1.5, iq: 1.4e-3 },
+      'JRC4558': { gbw: 3e6, dhi: 1.0, dlo: 1.0, iq: 1.2e-3 },
+      'NE5532': { gbw: 10e6, dhi: 1.5, dlo: 1.5, iq: 4e-3 },
+      'LM358': { gbw: 1e6, dhi: 1.5, dlo: 0.02, iq: 0.35e-3 },
+      'OPA2134': { gbw: 8e6, dhi: 1.0, dlo: 1.0, iq: 4e-3 },
+      'TL062 (low power)': { gbw: 1e6, dhi: 1.5, dlo: 1.5, iq: 0.2e-3 },
+      'Rail-to-rail (generic)': { gbw: 2e6, dhi: 0.05, dlo: 0.05, iq: 1e-3 },
     },
   };
   W.MODELS = MODELS;
@@ -76,7 +76,7 @@ Dl lc b DCLAMP_${name}
 .model DCLAMP_${name} D(IS=1e-12 N=0.5)
 Eo o 0 b 0 1
 Rout o out 50
-Iq vcc vee 1.4m
+Iq vcc vee ${num(m.iq || 1.4e-3)}
 .ends`;
 
   // ---------- helpers ----------
@@ -84,6 +84,8 @@ Iq vcc vee 1.4m
   const sname = (s) => String(s).replace(/[^A-Za-z0-9_]/g, '_');
   const modelName = (kind, key) => 'M_' + kind + '_' + sname(key);
   function useModel(ctx, kind, key) {
+    // a file from elsewhere may name a model this library doesn't have: use the default rather than crash
+    if (!MODELS[kind][key]) key = Object.keys(MODELS[kind])[0];
     const n = modelName(kind, key);
     if (kind === 'opamp') ctx.models[n] = OPAMP_SUBCKT(n, MODELS.opamp[key]);
     else ctx.models[n] = `.model ${n} ${MODELS[kind][key]}`;
@@ -173,7 +175,8 @@ Iq vcc vee 1.4m
       draw: () => P('M-30 0H-20a5 5 0 0 1 10 0a5 5 0 0 1 10 0a5 5 0 0 1 10 0a5 5 0 0 1 10 0H30'),
       emit: (p, N, ctx) => {
         const l = val(p, 'value', ctx, 'inductance');
-        return l ? [`L${p.name} ${N('1')} ${N('2')} ${num(l)}`] : [];
+        // 1 ohm of winding resistance: real coils have some, and it keeps a coil across a supply from breaking the maths
+        return l ? [`L${p.name} ${N('1')} ${p.name}_w ${num(l)}`, `R${p.name}_w ${p.name}_w ${N('2')} 1`] : [];
       },
     },
     diode: {

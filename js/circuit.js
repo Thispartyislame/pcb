@@ -42,6 +42,7 @@
   // ---------- connectivity ----------
   // Returns nets with names, which pins/points are on them, and lookups.
   W.connect = function (doc) {
+    const tagCase = new Map();
     const uf = UF();
     const points = new Set();
     for (const w of doc.wires) { points.add(key(w.x1, w.y1)); points.add(key(w.x2, w.y2)); uf.union(key(w.x1, w.y1), key(w.x2, w.y2)); }
@@ -53,7 +54,7 @@
         pinList.push({ part, pin, k });
         if (part.type === 'ground') uf.union(k, 'GND');
         if (part.type === 'rail') uf.union(k, 'RAIL:' + part.props.rail);
-        if (part.type === 'tag') { const t = String(part.props.tag).trim(); if (/^(gnd|0)$/i.test(t)) uf.union(k, 'GND'); else uf.union(k, 'TAG:' + t); }
+        if (part.type === 'tag') { const t = String(part.props.tag).trim(); if (/^(gnd|0)$/i.test(t)) uf.union(k, 'GND'); else { const lc = t.toLowerCase(); if (!tagCase.has(lc)) tagCase.set(lc, t); uf.union(k, 'TAG:' + lc); } }
       }
     }
     // T-junctions: any point touching the middle of a wire joins it
@@ -73,7 +74,7 @@
       const n = netOf(uf.find(k));
       if (k === 'GND') n.ground = true;
       else if (k.startsWith('RAIL:')) n.rails.add(k.slice(5));
-      else if (k.startsWith('TAG:')) n.tags.add(k.slice(4));
+      else if (k.startsWith('TAG:')) n.tags.add(tagCase.get(k.slice(4)) || k.slice(4));
     }
     // names
     const used = new Set(['0']);
@@ -149,8 +150,10 @@
     const seen = new Map();
     for (const p of doc.parts) {
       if (W.PARTS[p.type].noName) continue;
-      if (seen.has(p.name)) add('error', `Two parts are both called ${p.name}. Rename one of them.`, [p.id, seen.get(p.name)]);
-      else seen.set(p.name, p.id);
+      // the simulator ignores case and turns odd characters into _, so R1/r1 or R-1/R_1 clash
+      const key = sname(p.name).toLowerCase();
+      if (seen.has(key)) add('error', `Two parts are both called ${p.name}${seen.get(key).name !== p.name ? ` (the simulator can't tell "${seen.get(key).name}" and "${p.name}" apart)` : ''}. Rename one of them.`, [p.id, seen.get(key).id]);
+      else seen.set(key, p);
     }
 
     // rails and ground
@@ -178,6 +181,7 @@
       for (const t of n.tags) {
         const tagsHere = n.pins.filter((p) => p.part.type === 'tag');
         if (n.pins.length === tagsHere.length) add('warn', `Net tag "${t}" isn't connected to any part.`, tagsHere.map((p) => p.part.id));
+        else if (tagsHere.length === 1) add('warn', `Net tag "${t}" is used only once, so it doesn't join anything yet. Tags connect wherever the same name appears; check the spelling if it should match another tag.`, tagsHere.map((p) => p.part.id));
       }
     }
 
@@ -221,7 +225,7 @@
         case 'pot': link(N('1'), N('2')); link(N('2'), N('3')); break;
         case 'diode': link(N('a'), N('k')); break;
         case 'npn': case 'pnp': link(N('b'), N('e')); link(N('c'), N('e')); break;
-        case 'njf': link(N('g'), N('s')); link(N('d'), N('s')); break;
+        case 'njf': link(N('d'), N('s')); break; // the gate is not a DC path: it needs its own resistor
         case 'nmos': link(N('d'), N('s')); break;
         case 'opamp': link(N('o'), '0'); break;
         case 'spdt': link(N('c'), N(part.props.pos === 'B' ? 'b' : 'a')); break;
@@ -254,7 +258,7 @@
     };
     const lines = ['* Wamplame circuit: ' + (doc.name || 'Untitled')];
     for (const r of railNames) {
-      const vname = 'VRAIL_' + sname(r);
+      const vname = 'VRAIL_' + (r.startsWith('-') ? 'N' : 'P') + sname(r.replace(/^[+-]/, ''));
       ctx.railSources[r] = vname;
       lines.push(`${vname} ${railNet(r)} 0 DC ${W.spiceNum(rails[r])}`);
     }
@@ -341,10 +345,10 @@
         case 'njf': {
           const vgs = pv(part, 'g') - pv(part, 's'), vds = pv(part, 'd') - pv(part, 's');
           info.notes.push(`Gate–source ${W.formatVolts(vgs)}`, `Drain–source ${W.formatVolts(vds)}`);
-          const vto = parseFloat((W.MODELS.njf[part.props.model].match(/VTO=(-?[\d.]+)/) || [])[1] || -1);
+          const vto = parseFloat(((W.MODELS.njf[part.props.model] || '').match(/VTO=(-?[\d.]+)/) || [])[1] || -1);
           // drain and source at the same DC voltage: used as a voltage-controlled resistor (phasers,
           // tremolos, switching), not as an amplifier, so the amplifier checks don't apply
-          if (Math.abs(vds) < 0.02 && vgs <= 0.3) { info.notes.push('Used as a voltage-controlled resistor'); break; }
+          if (Math.abs(vds) < 0.02 && vgs < -0.1) { info.notes.push('Used as a voltage-controlled resistor'); break; }
           if (vgs > 0.3) add('warn', `${part.name}'s gate is ${W.formatVolts(vgs)} above its source. A JFET's gate should sit at or below the source, so it's acting like a diode instead of amplifying.`, [part.id]);
           else if (vgs < vto) add('warn', `${part.name} is pinched off (switched off): its gate is ${W.formatVolts(-vgs)} below the source. Reduce the source resistor or raise the gate.`, [part.id]);
           else if (vds < 0.3) add('warn', `${part.name}'s drain is almost at its source voltage (${W.formatVolts(vds)}), so it has no room to swing. The drain resistor is probably too big.`, [part.id]);
@@ -368,7 +372,7 @@
           break;
         }
         default:
-          if (d.check) d.check(part, (pin) => pv(part, pin), add, info, V, ctx);
+          if (d.check) d.check(part, (pin) => pv(part, pin), add, info, V, ctx, amps);
       }
     }
     // supply draw
@@ -391,7 +395,9 @@
       if (net) return { level: 'error', text: `The simulator couldn't work out the voltage at ${W.netDesc(net)}. Check that it's properly connected.`, parts: partsOn(net) };
     }
     if (/timestep too small/i.test(text)) return { level: 'error', text: 'The simulator gave up: the circuit changes too abruptly for it to follow. This usually means a short circuit or a part wired the wrong way round.', parts: [] };
-    const line = (errors || []).find((e) => /error/i.test(e)) || (errors || []).filter(Boolean).slice(-1)[0] || 'unknown problem';
+    const lines = (errors || []).flatMap((e) => String(e).split('\n')).map((e) => e.trim()).filter(Boolean);
+    const at = lines.findIndex((e) => /error on line/i.test(e));
+    const line = (at >= 0 && lines[at + 1]) || lines.find((e) => /error/i.test(e) && !/error on line/i.test(e)) || lines.slice(-1)[0] || 'unknown problem';
     return { level: 'error', text: "The simulator couldn't run this circuit. Its message was: " + line.trim(), parts: [] };
   };
 })();

@@ -23,7 +23,7 @@
   OTA.emit = (p, N) => {
     const n = p.name;
     return [
-      `D${n}_a ${N('5')} ${n}_d DOTA_${n}`, `V${n}_a ${n}_d ${N('4')} 0`, `.model DOTA_${n} D(IS=1e-14 N=1)`,
+      `R${n}_a ${N('5')} ${n}_r 100`, `D${n}_a ${n}_r ${n}_d DOTA_${n}`, `V${n}_a ${n}_d ${N('4')} 0`, `.model DOTA_${n} D(IS=1e-14 N=1)`,
       `B${n}_o 0 ${N('6')} I = i(V${n}_a) * tanh((v(${N('3')})-v(${N('2')}))/0.052)`,
       `R${n}_out ${N('6')} ${N('4')} 15meg`, `R${n}_d ${N('3')} ${N('2')} 100k`,
       `R${n}_b1 ${N('3')} ${N('4')} 1g`, `R${n}_b2 ${N('2')} ${N('4')} 1g`,
@@ -31,11 +31,14 @@
     ];
   };
   OTA.dcLinks = (p, N, link) => { for (const k of ['2', '3', '5', '6', '7']) link(N(k), N('4')); };
-  OTA.check = (part, pv, add, info) => {
-    const vs = pv('7') - pv('4');
-    info.notes.push(`Supply ${W.formatVolts(vs)}`);
+  // current through one of a part's internal sensing sources (readOp lists them by source name)
+  const branch = (amps, part, el) => (amps || {})[`v${String(part.name).replace(/[^A-Za-z0-9_]/g, '_')}_${el}`.toLowerCase()] || 0;
+  OTA.check = (part, pv, add, info, V, ctx, amps) => {
+    const vs = pv('7') - pv('4'), iabc = branch(amps, part, 'a');
+    info.notes.push(`Supply ${W.formatVolts(vs)}`, `Control current (IABC) ${W.formatAmps(iabc)}`);
     if (vs > 36) add('error', `${part.name} (CA3080) has ${W.formatVolts(vs)} across it; its maximum is 36 V.`, [part.id]);
-    add('info', `${part.name} is an OTA: its gain is set by the current into pin 5 (IABC). Keep that current under about 1 mA with a resistor.`, [part.id]);
+    if (iabc > 2e-3) add('error', `${part.name} (CA3080) gets ${W.formatAmps(iabc)} into pin 5 (IABC); its maximum is 2 mA. Feed pin 5 through a resistor (tens of kilohms).`, [part.id]);
+    else add('info', `${part.name} is an OTA: its gain is set by the current into pin 5 (IABC), now ${W.formatAmps(iabc)}. Keep it under about 1 mA with a resistor.`, [part.id]);
   };
 
   // ---------------- optocoupler: LED + light-dependent resistor ----------------
@@ -62,6 +65,11 @@
       ];
     },
     dcLinks: (p, N, link) => { link(N('a'), N('k')); link(N('r1'), N('r2')); },
+    check: (part, pv, add, info, V, ctx, amps) => {
+      const i = branch(amps, part, 's');
+      info.notes.push(`LED current ${W.formatAmps(i)}`);
+      if (i > 0.025) add('warn', `${part.name}'s LED gets ${W.formatAmps(i)}; most LEDs are rated about 20 mA. Add or increase its series resistor.`, [part.id]);
+    },
   };
 
   // ---------------- audio transformer ----------------
@@ -81,7 +89,7 @@
     emit: (p, N, ctx) => {
       const n = p.name, lp = W.parseValue(p.props.value), r = W.parseValue(p.props.ratio);
       if (!(lp > 0) || !(r > 0)) { ctx.problem(p, `${p.name}: give it a primary inductance (like 2) and a turns ratio (like 1 or 0.5).`); return []; }
-      return [`L${n}_p ${N('p1')} ${N('p2')} ${num(lp)}`, `L${n}_s ${N('s1')} ${N('s2')} ${num(lp * r * r)}`, `K${n} L${n}_p L${n}_s 0.99`,
+      return [`L${n}_p ${N('p1')} ${n}_wp ${num(lp)}`, `R${n}_dp ${n}_wp ${N('p2')} 1`, `L${n}_s ${N('s1')} ${n}_ws ${num(lp * r * r)}`, `R${n}_ds ${n}_ws ${N('s2')} 1`, `K${n} L${n}_p L${n}_s 0.99`,
         `R${n}_w1 ${N('p1')} ${N('p2')} 1meg`, `R${n}_w2 ${N('s1')} ${N('s2')} 1meg`];
     },
     dcLinks: (p, N, link) => { link(N('p1'), N('p2')); link(N('s1'), N('s2')); },
@@ -112,7 +120,7 @@
         `R${n}_pk ${N('p')} ${N('k')} 100meg`,
       ];
     },
-    dcLinks: (p, N, link) => { link(N('p'), N('k')); link(N('g'), N('k')); },
+    dcLinks: (p, N, link) => { link(N('p'), N('k')); }, // the grid needs its own resistor (grid leak)
     check: (part, pv, add, info) => {
       const vpk = pv('p') - pv('k'), vgk = pv('g') - pv('k');
       info.notes.push(`Plate to cathode ${W.formatVolts(vpk)}`, `Grid to cathode ${W.formatVolts(vgk)}`);
@@ -170,7 +178,7 @@
       info.notes.push(`Supply ${W.formatVolts(vdd)}`, `Delay about ${Math.round(W.DELAY_PARTS.echo.tau(part, vt, vdd) * 1000)} ms`);
       if (vdd > 5.5) add('error', `${part.name} (echo chip) is getting ${W.formatVolts(vdd)}. It runs on 5 V: feed it from a 78L05 regulator.`, [part.id]);
       else if (vdd < 4.5) add('warn', `${part.name} (echo chip) supply is only ${W.formatVolts(vdd)}; it needs 5 V.`, [part.id]);
-      if (vt > vdd - 0.8) add('warn', `${part.name}: nothing is connected from TIME to ground, so the delay is at its longest and the sound will be very lo-fi. Use a resistor or pot (up to about 27k) to ground.`, [part.id]);
+      if (vt > vdd + 0.3) add('warn', `${part.name}: nothing is connected from TIME to ground, so the delay is at its longest and the sound will be very lo-fi. Use a resistor or pot (up to about 27k) to ground.`, [part.id]);
       add('info', `${part.name} is a PT2399-type digital echo chip. Wiring it for real: follow the PT2399 datasheet application circuit; TIME is its delay pin (a resistor to ground; longer delay with more resistance, about 30 to 340 ms). The echo is heard in Hear it; graphs show it as a straight wire.`, [part.id]);
     },
   };

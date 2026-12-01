@@ -191,7 +191,7 @@
 
   // ---------------- SPICE / LTspice netlist ----------------
   // parts that are not a single plain SPICE element; exported with a marker comment
-  const MARKED = new Set(['pot', 'reg', 'eeprom', 'crystal', 'spst', 'spdt', 'ota', 'opto', 'xfmr', 'triode', 'bbd', 'echo']);
+  const MARKED = new Set(['inductor', 'pot', 'reg', 'eeprom', 'crystal', 'spst', 'spdt', 'ota', 'opto', 'xfmr', 'triode', 'bbd', 'echo']);
   W.spiceExport = function (doc) {
     const inp = doc.parts.find((p) => p.type === 'input');
     const f0 = inp && W.parseValue(inp.props.freq) > 0 ? W.parseValue(inp.props.freq) : 220;

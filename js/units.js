@@ -54,6 +54,7 @@
     if (a < 1e-6) return (i * 1e9).toFixed(0) + ' nA';
     if (a < 1e-3) return (i * 1e6).toFixed(a < 1e-5 ? 1 : 0) + ' µA';
     if (a < 1) return (i * 1e3).toFixed(a < 1e-2 ? 2 : 1) + ' mA';
+    if (a > 1000) return 'over 1000 A (a dead short)';
     return i.toFixed(2) + ' A';
   };
 
