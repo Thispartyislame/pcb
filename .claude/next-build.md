@@ -16,6 +16,22 @@ Remove or tick items here as they are done.
 5. **Distortions** still sound a little on the fake side.
 6. **Two-transistor fuzz** doesn't sound great.
 7. **A full review of every pedal and its settings, and of the simulator.**
+8. **"Where is it clipping?" view.** When Run finishes, mark each op-amp and transistor green /
+   amber / red by how close it gets to its limits during the test note (op-amp output vs its
+   rail limits from the model's dhi/dlo, transistor near saturation or cut-off, diodes conducting),
+   and say which part clips first. The voltages are already computed by the .tran run. Use it on
+   the phaser (item 4).
+9. **Load your own speaker-cabinet IR.** Let the user load a `.wav` impulse response (like loading
+   a `.nam` amp model) and use it instead of the designed cabinet in Hear it, the pedal view,
+   Compare and live play; remember the choice. Real cabinet IRs are the most likely single fix
+   for "sounds fake" (item 5). Resample IRs that aren't 48 kHz; keep the built-in cab as default.
+10. **Instant knob feedback on the graphs.** While audio renders (seconds), redraw the frequency
+    response for a knob change at once (AC runs take a fraction of a second), and offer an overlay
+    of each knob at 0 / 50 / 100% so the user sees what it does before hearing it.
+
+**Priority: prefer fixes that help user-designed circuits** (items 1, 2, 5, 8, 9, 10, and any
+simulator finding from 3, 4, 6, 7). Starter-only polish comes last; pre-rendered audio for fixed
+starter settings is optional, since a user's own design changes with every edit and can't have it.
 
 (More to come from the user.)
 
