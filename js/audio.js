@@ -7,47 +7,69 @@
 
   // ---------------- synthesized guitar clips (plucked-string synthesis) ----------------
   const midiHz = (m) => 440 * Math.pow(2, (m - 69) / 12);
+  // One plucked string: a delay-line (Karplus-Strong) string read at a moving fractional position,
+  // so its pitch can bend. Real-guitar details matter most under distortion, which flattens every
+  // note to the same loudness and makes anything too perfect sound like a synth:
+  //  - each string a few cents out of tune, and slightly sharp at the pick attack, settling
+  //  - two vibration directions, a hair apart in pitch, so the tone shimmers as it decays
+  //  - vibrato on long notes, a short pick scrape, and the pickup's comb filtering
+  const gauss = () => (Math.random() + Math.random() + Math.random() - 1.5) / 0.75;
   function pluck(out, rate, t0, midi, dur, amp, o = {}) {
-    const f = midiHz(midi);
-    const N = rate / f, n = Math.floor(N), frac = N - n;
-    const len = n + 2;
-    const buf = new Float32Array(len);
-    // excitation: the string's shape when the pick lets go (a triangle peaking at the pick
-    // point) plus a little noise for the pick scrape, softened for palm mutes
-    let lp = 0;
-    const soft = o.mute ? 0.25 : o.bright ?? 0.55;
-    const pk = Math.max(2, Math.round(len * (o.pick ?? 0.13)));
-    for (let i = 0; i < len; i++) {
-      const tri = i < pk ? i / pk : (len - i) / (len - pk);
-      lp += soft * ((Math.random() * 2 - 1) - lp);
-      buf[i] = 0.8 * (tri - 0.5) + 0.35 * lp;
-    }
+    const cents = (o.detune ?? 4) * gauss(); // this string's tuning error
+    const f = midiHz(midi) * Math.pow(2, cents / 1200);
     amp *= 0.85 + 0.3 * Math.random(); // players never hit two notes exactly the same
     const decay = o.mute ? 0.93 : o.decay ?? 0.9975;
     const start = Math.floor(t0 * rate), total = Math.floor((dur + (o.mute ? 0.05 : 0.12)) * rate);
     const relAt = Math.floor(dur * rate);
-    const pickD = Math.max(1, Math.round(N * (o.pick ?? 0.13)));
-    const hist = new Float32Array(pickD + 1);
-    let idx = 0, prev = 0;
-    for (let i = 0; i < total && start + i < out.length; i++) {
-      const a = buf[idx], b = buf[(idx + 1) % len];
-      const y = a + frac * (b - a);
-      let d = decay;
-      if (i > relAt) d *= 0.985; // note released: damp quickly
-      const nv = d * 0.5 * (y + prev);
-      prev = y;
-      buf[idx] = nv;
-      idx = (idx + 1) % n;
-      // pickup sees the string minus its reflection from the pick point (comb filter)
-      const hp = i % (pickD + 1);
-      const s = y - hist[hp];
-      hist[hp] = y;
-      out[start + i] += amp * s;
+    const soft = o.mute ? 0.25 : o.bright ?? 0.55;
+    const pickPos = o.pick ?? 0.13;
+    const vib = !o.mute && dur > 0.6 ? (o.vib ?? 5) : 0; // cents of vibrato on long notes
+    const vibRate = 4.8 + Math.random() * 1.4, vibPh = Math.random() * 6.28;
+    // two polarisations: the second is weaker, slightly detuned and decays a little faster
+    const pols = [{ gain: 1, det: 0, dec: decay }, { gain: o.mute ? 0.15 : 0.32, det: 0.6 + 0.6 * Math.random(), dec: decay * 0.9996 }];
+    const mix = new Float32Array(total);
+    for (const pz of pols) {
+      const f1 = f * Math.pow(2, pz.det / 1200), N0 = rate / f1;
+      const L = Math.ceil(N0 * 1.02) + 4, buf = new Float32Array(L);
+      // excitation: the string's shape when the pick lets go (a triangle peaking at the pick point)
+      // plus a little noise for the pick scrape, softened for palm mutes
+      let lp = 0;
+      const n0 = Math.floor(N0), pk = Math.max(2, Math.round(n0 * pickPos));
+      for (let q = 0; q < n0; q++) {
+        const tri = q < pk ? q / pk : (n0 - q) / (n0 - pk);
+        lp += soft * ((Math.random() * 2 - 1) - lp);
+        buf[q] = 0.8 * (tri - 0.5) + 0.35 * lp;
+      }
+      let w = n0 % L, prev = 0;
+      for (let q = 0; q < total; q++) {
+        const tsec = q / rate;
+        // pitch: a few cents sharp right after the pick (the string is stretched), then vibrato
+        const bend = (o.mute ? 3 : 7) * Math.exp(-tsec / 0.07) + (vib ? vib * Math.min(1, Math.max(0, (tsec - 0.25) / 0.3)) * Math.sin(2 * Math.PI * vibRate * tsec + vibPh) : 0);
+        const N = N0 / Math.pow(2, bend / 1200);
+        let r = w - N; while (r < 0) r += L;
+        const ri = Math.floor(r), fr = r - ri;
+        const y = buf[ri] + fr * (buf[(ri + 1) % L] - buf[ri]);
+        let d = pz.dec;
+        if (q > relAt) d *= 0.985; // note released: damp quickly
+        const nv = d * 0.5 * (y + prev);
+        prev = y;
+        buf[w] = nv;
+        w = (w + 1) % L;
+        mix[q] += pz.gain * y;
+      }
     }
+    // pick scrape: a few milliseconds of bright noise at the attack
+    const scrape = Math.floor(rate * 0.004);
+    for (let q = 0, hp = 0, last = 0; q < scrape && q < total; q++) { const nz = Math.random() * 2 - 1; hp = nz - last; last = nz; mix[q] += (o.mute ? 0.03 : 0.06) * hp * (1 - q / scrape); }
+    // pickup sees the string minus its reflection from the pick point (comb filter)
+    const pickD = Math.max(1, Math.round((rate / f) * pickPos));
+    for (let q = 0; q < total && start + q < out.length; q++) out[start + q] += amp * (mix[q] - (q >= pickD ? mix[q - pickD] : 0));
   }
   function strum(out, rate, t, notes, dur, amp, o = {}) {
     const order = o.up ? notes.slice().reverse() : notes;
-    order.forEach((m, i) => pluck(out, rate, t + i * (o.spread ?? 0.012), m, dur - i * 0.012, amp * (o.up ? 0.8 : 1), o));
+    t += 0.004 * gauss(); // nobody strums exactly on the grid
+    const sp = (o.spread ?? 0.012) * (0.8 + 0.4 * Math.random());
+    order.forEach((m, i) => pluck(out, rate, t + i * sp + 0.0015 * gauss(), m, dur - i * 0.012, amp * (o.up ? 0.8 : 1) * (1 - 0.05 * i * Math.random()), o));
   }
   const CH = {
     G: [43, 47, 50, 55, 59, 67], C: [48, 52, 55, 60, 64], D: [50, 57, 62, 66], Am: [45, 52, 57, 60, 64], Em: [40, 47, 52, 55, 59, 64],
@@ -159,7 +181,7 @@
   // opts.allNodes: also return every node's waveform ({ out, nodes: { name: Float32Array } }, 48 kHz only)
   W.renderCircuit = async function (doc, volts, quality, onProgress, isCancelled, opts = {}) {
     doc = JSON.parse(JSON.stringify(doc)); // a snapshot: knob moves during the render must not mix settings
-    const rate = quality === 'best' ? 48000 : 24000;
+    const rate = opts.rate || (quality === 'best' ? 48000 : 24000);
     const pre = W.build(doc);
     if (!pre.netlist) throw new Error((pre.issues.find((i) => i.level === 'error') || { text: 'Fix the problems in the list first.' }).text);
     if (!pre.ctx.inputNet || !pre.ctx.outputNet) throw new Error('Add a Guitar input and an Output so there is somewhere for the sound to go in and come out.');
