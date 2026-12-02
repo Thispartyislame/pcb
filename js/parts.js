@@ -176,7 +176,8 @@ Iq vcc vee ${num(m.iq || 1.4e-3)}
       emit: (p, N, ctx) => {
         const l = val(p, 'value', ctx, 'inductance');
         // 1 ohm of winding resistance: real coils have some, and it keeps a coil across a supply from breaking the maths
-        return l ? [`L${p.name} ${N('1')} ${p.name}_w ${num(l)}`, `R${p.name}_w ${p.name}_w ${N('2')} 1`] : [];
+        const ic = ctx.opts && ctx.opts.lIc && ctx.opts.lIc[('l' + p.name).toLowerCase()];
+        return l ? [`L${p.name} ${N('1')} ${p.name}_w ${num(l)}${ic != null ? ` IC=${num(ic)}` : ''}`, `R${p.name}_w ${p.name}_w ${N('2')} 1`] : [];
       },
     },
     diode: {

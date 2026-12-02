@@ -169,7 +169,7 @@
     const nodes = opts.allNodes ? {} : null;
     const D = delaySetup(doc, pre, n);
     W.__lastDelay = D;
-    let icLine = null;
+    let icLine = null, lIc = null; // node voltages and coil currents carried from one chunk to the next
     // Start from the resting state nudged by 1 mV on every node. A real pedal gets this from noise at
     // power-on; without it an oscillator (like a chorus or phaser LFO) can sit balanced and never start.
     let startIc = null;
@@ -203,7 +203,7 @@
       let result, b, pass = 0;
       for (;;) {
         const delayOut = D ? D.outputs(st, ln, s, rate) : null;
-        b = W.build(doc, `.tran ${W.spiceNum(1 / rate)} ${W.spiceNum(ln / rate)} 0 ${W.spiceNum(1 / rate)}${icLine ? ' uic' : ''}`, { inputPwl, interp: true, ic: icLine || startIc, delayOut: delayOut && delayOut.pwl, reltol: opts.reltol || W.__reltol });
+        b = W.build(doc, `.tran ${W.spiceNum(1 / rate)} ${W.spiceNum(ln / rate)} 0 ${W.spiceNum(1 / rate)}${icLine ? ' uic' : ''}`, { inputPwl, interp: true, ic: icLine || startIc, lIc: icLine ? lIc : null, delayOut: delayOut && delayOut.pwl, reltol: opts.reltol || W.__reltol });
         const r = await W.sim.run(b.netlist);
         if (!r.result) throw new Error(W.explainSimError(r.errors, b).text);
         result = r.result; pass++;
@@ -225,6 +225,10 @@
       const ic = [];
       for (const d of result.data) { const m = d.name.match(/^v\((.+)\)$/i); if (m) ic.push(`v(${m[1]})=${W.spiceNum(d.values[kIc])}`); }
       icLine = '.ic ' + ic.join(' ');
+      // coils: 'uic' would restart every inductor at zero current, a small kick each chunk that
+      // resonant circuits turn into a 20 Hz buzz; carry their currents over instead
+      lIc = {};
+      for (const d of result.data) { const m = d.name.match(/^i\((l[^)]*)\)$/i); if (m) lIc[m[1].toLowerCase()] = d.values[kIc]; }
       if (D) D.commit(s, len);
       onProgress((s + len) / n);
       await yieldToBrowser(); // let the page repaint and handle clicks between chunks

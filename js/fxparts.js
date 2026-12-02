@@ -89,7 +89,8 @@
     emit: (p, N, ctx) => {
       const n = p.name, lp = W.parseValue(p.props.value), r = W.parseValue(p.props.ratio);
       if (!(lp > 0) || !(r > 0)) { ctx.problem(p, `${p.name}: give it a primary inductance (like 2) and a turns ratio (like 1 or 0.5).`); return []; }
-      return [`L${n}_p ${N('p1')} ${n}_wp ${num(lp)}`, `R${n}_dp ${n}_wp ${N('p2')} 1`, `L${n}_s ${N('s1')} ${n}_ws ${num(lp * r * r)}`, `R${n}_ds ${n}_ws ${N('s2')} 1`, `K${n} L${n}_p L${n}_s 0.99`,
+      const ic = (k) => { const v = ctx.opts && ctx.opts.lIc && ctx.opts.lIc[k.toLowerCase()]; return v != null ? ` IC=${num(v)}` : ''; };
+      return [`L${n}_p ${N('p1')} ${n}_wp ${num(lp)}${ic(`L${n}_p`)}`, `R${n}_dp ${n}_wp ${N('p2')} 1`, `L${n}_s ${N('s1')} ${n}_ws ${num(lp * r * r)}${ic(`L${n}_s`)}`, `R${n}_ds ${n}_ws ${N('s2')} 1`, `K${n} L${n}_p L${n}_s 0.99`,
         `R${n}_w1 ${N('p1')} ${N('p2')} 1meg`, `R${n}_w2 ${N('s1')} ${N('s2')} 1meg`];
     },
     dcLinks: (p, N, link) => { link(N('p1'), N('p2')); link(N('s1'), N('s2')); },
