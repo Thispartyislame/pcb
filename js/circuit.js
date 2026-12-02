@@ -262,11 +262,37 @@
       ctx.railSources[r] = vname;
       lines.push(`${vname} ${railNet(r)} 0 DC ${W.spiceNum(rails[r])}`);
     }
+    // Parts that emit several elements name them <letter><name>_<suffix> and their inner points
+    // <name>_<suffix>. A user's part or tag can still land on the same name (a resistor called
+    // "J1_s" next to the guitar input J1, or an input called "t" next to a tag "s", whose net is
+    // t_s): ngspice would stop or silently join them, so such clashes are reported instead.
+    const elemOwner = new Map(), netLower = new Map();
+    for (const n of conn.nets) netLower.set(n.name.toLowerCase(), n);
     for (const part of doc.parts) {
       const d = W.PARTS[part.type];
       if (!d.emit) continue;
       const N = (pin) => nameOf(part, pin);
-      lines.push(...d.emit({ ...part, name: sname(part.name) }, N, ctx));
+      const nm = sname(part.name), own = new Set(d.pins.map((pin) => N(pin.n).toLowerCase()));
+      const out = d.emit({ ...part, name: nm }, N, ctx);
+      let inSub = false;
+      for (const line of out) for (const ln of String(line).split('\n')) {
+        const tok = ln.trim().split(/\s+/);
+        if (!tok[0] || tok[0][0] === '*' || tok[0][0] === '+') continue;
+        if (/^\.subckt$/i.test(tok[0])) { inSub = true; continue; }
+        if (/^\.ends$/i.test(tok[0])) { inSub = false; continue; }
+        if (tok[0][0] === '.' || inSub) continue;
+        const el = tok[0].toLowerCase(), other = elemOwner.get(el);
+        if (other && other !== part) add('error', `${other.name} and ${part.name} end up with the same name inside the simulator (${tok[0]}). Rename one of them.`, [other.id, part.id]);
+        else elemOwner.set(el, part);
+        const pre = nm.toLowerCase() + '_';
+        for (const t of tok.slice(1)) {
+          const tl = t.toLowerCase();
+          if (!tl.startsWith(pre) || own.has(tl) || !netLower.has(tl)) continue;
+          const net = netLower.get(tl), tags = [...net.tags];
+          add('error', `${part.name} uses an inner point called ${t} in the simulator, and ${tags.length ? `the net tag "${tags[0]}"` : W.netDesc(net)} ends up with the same name. Rename ${part.name} or the tag.`, [part.id, ...partsOn(net)]);
+        }
+      }
+      lines.push(...out);
     }
     if (issues.some((i) => i.level === 'error')) return { issues, conn };
     // tiny leak on every node keeps the maths solvable when something floats
@@ -277,7 +303,10 @@
     if (opts.ic) lines.push(opts.ic);
     lines.push(analysis || '.op');
     lines.push('.end');
-    return { netlist: lines.join('\n'), issues, conn, ctx, rails };
+    // srcNode: the guitar's own signal (before the pickup's resistance and inductance; the same as
+    // inputNet when the input is set to an ideal source); inputNet: the jack. v(srcNode) is the AC 1 V
+    // reference, so out / srcNode includes the pickup's loading and out / inputNet doesn't.
+    return { netlist: lines.join('\n'), issues, conn, ctx, rails, srcNode: ctx.srcNode ? ctx.srcNode.toLowerCase() : null, inputNet: ctx.inputNet || null };
   };
 
   // ---------- reading results + post-run checks ----------
@@ -428,26 +457,50 @@
     const netIsRail = (part, pin) => { const x = conn.pinNet.get(part.id + ':' + pin); return !!(x && x.rails && x.rails.size); };
     const pp = (a) => { let lo = Infinity, hi = -Infinity; for (const v of a) { if (v < lo) lo = v; if (v > hi) hi = v; } return hi - lo; };
     const out = [];
-    // Is there a feedback path from an op-amp's output to one of its inputs? Walks through passive
-    // parts (up to 3 deep), not through nets that hold still (ground, rails, VREF: AC ground) or
-    // other op-amps' outputs.
-    const steady = new Map();
-    const isSteady = (nm) => { if (nm === '0') return true; if (!steady.has(nm)) { const v = getV(nm); steady.set(nm, !v || pp(v) < 0.02); } return steady.get(nm); };
+    // Is there a feedback path from an op-amp's output to one of its inputs? Decided from the drawing
+    // alone (not from how much the signal swings, which depends on the level), walking through
+    // passive parts with no depth limit (T-networks, tone stacks), but not through points that are
+    // held steady by design: ground, supply rails, other op-amps' outputs, nets tagged as a bias or
+    // reference (VREF, VBIAS, ...), and nets with a big capacitor (1 uF or more) to ground or a rail
+    // (a decoupled bias point or filtered supply: AC ground). An input sitting on such a point has
+    // no feedback through it.
     const PASSIVE = new Set(['resistor', 'capacitor', 'pot', 'diode', 'inductor', 'spdt']);
+    const BIAS_TAG = /^(v?ref|v?bias|vb|vr|vm|vmid|mid|half|vcc|vdd|vee|vss|v\+|v-|supply|[0-9]+v[0-9]*)$/i;
     const opOuts = new Set(doc.parts.filter((p) => p.type === 'opamp').map((p) => netName(p, 'o')));
     const netParts = new Map();
     for (const p of doc.parts) if (PASSIVE.has(p.type)) for (const pin of W.PARTS[p.type].pins) { const nm = netName(p, pin.n); if (!netParts.has(nm)) netParts.set(nm, []); netParts.get(nm).push(p); }
+    const netOf = new Map();
+    for (const x of conn.nets) netOf.set(x.name, x);
+    const isAcGround = (nm) => nm === '0' || (netParts.get(nm) || []).some((p) => {
+      if (p.type !== 'capacitor' || !(W.parseValue(p.props.value) >= 1e-6)) return false;
+      const other = netName(p, '1') === nm ? netName(p, '2') : netName(p, '1');
+      const o = netOf.get(other);
+      return other === '0' || !!(o && (o.ground || (o.rails && o.rails.size)));
+    });
+    const held = new Map();
+    const isHeld = (nm) => {
+      if (!held.has(nm)) {
+        const x = netOf.get(nm);
+        held.set(nm, nm === '0' || !x || x.ground || (x.rails && x.rails.size > 0) || [...(x.tags || [])].some((t) => BIAS_TAG.test(String(t).trim())) || isAcGround(nm));
+      }
+      return held.get(nm);
+    };
     const feedsBack = (op, inPin) => {
       const start = netName(op, 'o'), goal = netName(op, inPin);
       if (start === goal) return true;
+      if (isHeld(goal) || isHeld(start)) return false;
       let front = [start]; const seen = new Set(front);
-      for (let d = 0; d < 3 && front.length; d++) {
+      while (front.length) {
         const next = [];
         for (const nm of front) for (const p of netParts.get(nm) || []) for (const pin of W.PARTS[p.type].pins) {
+          if (p.type === 'spdt' && pin.n !== 'c' && pin.n !== (p.props.pos === 'B' ? 'b' : 'a')) continue; // only the thrown side conducts
+          if (p.type === 'spdt' && netName(p, 'c') !== nm && netName(p, p.props.pos === 'B' ? 'b' : 'a') !== nm) continue;
           const m2 = netName(p, pin.n);
           if (m2 === goal) return true;
-          if (seen.has(m2) || isSteady(m2) || opOuts.has(m2)) continue;
-          seen.add(m2); next.push(m2);
+          if (seen.has(m2)) continue;
+          seen.add(m2);
+          if (isHeld(m2) || opOuts.has(m2)) continue;
+          next.push(m2);
         }
         front = next;
       }
@@ -470,6 +523,8 @@
       out.push({ id: part.id, name: part.name, kind, status, margin, firstClipTime: first, firstNearTime: firstNear, clipFraction: Math.min(1, fClip), detail: detail(status, Math.min(1, fClip)), ...extra });
     };
 
+    const opCount = doc.parts.filter((p) => p.type === 'opamp').length;
+    const bjtCount = doc.parts.filter((p) => p.type === 'npn' || p.type === 'pnp').length;
     for (const part of doc.parts) {
       const t = part.type;
       if (t === 'opamp') {
@@ -483,9 +538,12 @@
         }
         const margin = Math.min(mHi, mLo), side = mHi <= mLo ? '+' : '−';
         const fromRail = side === '+' ? vHi - oMax : oMin - vLo, limit = side === '+' ? m.dhi : m.dlo;
-        if (!feedsBack(part, '-')) {
+        // no negative feedback (comparator), or positive feedback plus a timing capacitor from the
+        // - input to a steady point (relaxation oscillator / square-wave LFO)
+        const timing = (netParts.get(netName(part, '-')) || []).some((p) => p.type === 'capacitor' && isHeld(netName(p, '1') === netName(part, '-') ? netName(p, '2') : netName(p, '1')));
+        if (!feedsBack(part, '-') || (timing && feedsBack(part, '+'))) {
           // no negative feedback: a comparator, Schmitt trigger or LFO square-wave stage, made to swing to its limits
-          finish(part, 'opamp', st, margin, () => `Works as a switch (comparator or oscillator, no negative feedback), so its output jumping between its limits (${W.formatVolts(lo)} to ${W.formatVolts(hi)}) is normal.`,
+          finish(part, 'opamp', st, margin, () => `Works as a switch (a comparator or oscillator), so its output jumping between its limits (${W.formatVolts(lo)} to ${W.formatVolts(hi)}) is normal.`,
             { swing: [oMin, oMax], limits: [lo, hi], role: 'comparator', byDesign: true });
           continue;
         }
@@ -501,20 +559,35 @@
         const vbe = new Float64Array(n), vce = new Float64Array(n);
         for (let i = 0; i < n; i++) { vbe[i] = s * (vb[i] - ve[i]); vce[i] = s * (vc[i] - ve[i]); }
         const vbeQ = median(vbe), ge = /germanium/i.test(part.props.model), on = vbeQ > (ge ? 0.08 : 0.4);
-        const st = new Uint8Array(n); let vceMin = Infinity, rMin = Infinity, satAt = 0, cutAt = 0;
+        const st = new Uint8Array(n); let vceMin = Infinity, vceMax = -Infinity, rMin = Infinity, satF = 0, cutF = 0;
         for (let i = 0; i < n; i++) {
           const r = Math.exp((vbe[i] - vbeQ) / (nf * VT));
-          vceMin = Math.min(vceMin, vce[i]); rMin = Math.min(rMin, r);
+          vceMin = Math.min(vceMin, vce[i]); vceMax = Math.max(vceMax, vce[i]); rMin = Math.min(rMin, r);
           const sat = vce[i] < 0.3 ? 2 : vce[i] < 0.6 ? 1 : 0, cut = !on ? 0 : r < 0.05 ? 2 : r < 0.25 ? 1 : 0;
-          if (sat === 2) satAt++; if (cut === 2) cutAt++;
+          if (sat === 2) satF += wt(i); if (cut === 2) cutF += wt(i);
           st[i] = Math.max(sat, cut);
         }
+        satF = Math.min(1, satF); cutF = Math.min(1, cutF);
         const margin = Math.min(vceMin - 0.3, on ? Math.log(rMin / 0.05) * nf * VT : Infinity);
-        finish(part, 'bjt', st, margin, (stt, f) => !on ? `It sits switched off (base-emitter ${W.formatVolts(s * vbeQ)}) and only conducts on signal peaks.` + (stt === 'clip' ? ` It also saturates (collector within ${W.formatVolts(Math.max(0, vceMin))} of the emitter).` : '')
-          : stt === 'clip' ? (satAt >= cutAt ? `Saturates: the collector comes within ${W.formatVolts(Math.max(0, vceMin))} of the emitter, so it can't swing further (flattened ${pct(f)} of the note).` : `Cuts off on part of each cycle: its current drops to ${pct(rMin)} of the resting value (flattened ${pct(f)} of the note).`)
+        // A transistor fuzz (two or more transistors, no op-amp) makes its sound by driving its
+        // transistors into saturation and cut-off, so that is "by design" -- as long as the
+        // transistor really swings (its collector rises well clear of saturation on part of the
+        // cycle). One stuck in saturation (badly biased) stays a fault.
+        const fuzz = bjtCount >= 2 && !opCount && on && vceMax > 1 && satF < 0.97;
+        const how = () => {
+          const bits = [];
+          if (satF > 0 || vceMin < 0.3) bits.push(`saturates (collector within ${W.formatVolts(Math.max(0, vceMin))} of the emitter) for ${pct(satF)} of the note`);
+          if (cutF > 0) bits.push(`cuts off (current down to ${pct(rMin)} of rest) for ${pct(cutF)} of it`);
+          return bits.join(' and ');
+        };
+        finish(part, 'bjt', st, margin, (stt) => !on ? `It sits switched off (base-emitter ${W.formatVolts(s * vbeQ)}) and only conducts on signal peaks.` + (stt === 'clip' ? ` It also saturates (collector within ${W.formatVolts(Math.max(0, vceMin))} of the emitter).` : '')
+          : stt === 'clip' && fuzz ? `Driven hard: it ${how()}. That's how a transistor fuzz makes its sound.`
+          : stt === 'clip' ? (vceMax < 0.6 ? `Stuck in saturation: the collector never gets more than ${W.formatVolts(vceMax)} above the emitter, so almost no signal gets through. Check its bias resistors.`
+            : `${how().replace(/^./, (c) => c.toUpperCase())}, so the wave is flattened there.`)
           : stt === 'near' ? (vceMin < 0.6 ? `Collector gets within ${W.formatVolts(vceMin)} of the emitter: close to saturating.` : `Its current drops to ${pct(rMin)} of the resting value on peaks: close to cutting off.`)
           : `Works in its linear range (lowest collector-emitter ${W.formatVolts(vceMin)}, current never below ${pct(rMin)} of rest).`,
-        { off: !on || undefined });
+        { off: !on || undefined, saturated: satF, cutOff: cutF, ...(fuzz ? { role: 'fuzz' } : {}) });
+        if (fuzz && out[out.length - 1].status !== 'ok') out[out.length - 1].byDesign = true;
       } else if (t === 'njf' || t === 'nmos') {
         const vg = pinV(part, 'g'), vd = pinV(part, 'd'), vs = pinV(part, 's');
         const mstr = (W.MODELS[t] || {})[part.props.model] || '', vto = modelParam(mstr, 'VTO', t === 'njf' ? -1 : 2);
@@ -594,7 +667,7 @@
         finish(part, 'diode', st, 1e-5 - iPk, (s) => role === 'supply' ? `Supply diode (polarity protection or a rail): not part of the signal.`
           : role === 'idle' ? `No signal reaches it.`
           : s === 'clip' ? (role === 'clipper' ? `Conducting on the peaks (up to ${W.formatAmps(iPk)}): these clipping diodes are doing their job.` : `Conducts on part of each cycle (up to ${W.formatAmps(iPk)}), which is how it shapes the signal (as a rectifier or series clipper does).`)
-          : s === 'near' ? `Just starting to conduct on the peaks (${W.formatAmps(iPk)}): gently rounding them.`
+          : s === 'near' ? (role === 'clipper' ? `Just starting to conduct on the peaks (${W.formatAmps(iPk)}): gently rounding them.` : `Just starting to conduct on the peaks (${W.formatAmps(iPk)}): it is beginning to rectify (pass one side of the wave).`)
           : `Not conducting: the signal is too small to reach it${role === 'clipper' ? ', so it isn\'t clipping yet' : ''}.`,
         { role, byDesign });
       }
@@ -604,19 +677,34 @@
     const first = clips.slice().sort(byT)[0] || null;
     const faults = clips.filter((p) => !p.byDesign).sort(byT);
     const firstFault = faults[0] || null;
-    const near = out.filter((p) => p.status === 'near' && !p.byDesign);
-    const designed = clips.filter((p) => p.byDesign);
-    let summary;
-    if (!clips.length) summary = near.length ? `Nothing clips on the test note; closest to its limits: ${near.map((p) => p.name).join(', ')}.` : 'Nothing clips on the test note: every part stays inside its limits.';
-    else {
-      const bits = [];
-      if (firstFault) bits.push(`${firstFault.name} clips first (${firstFault.detail.charAt(0).toLowerCase() + firstFault.detail.slice(1).replace(/\.$/, '')})` + (faults.length > 1 ? `; also clipping: ${faults.slice(1).map((p) => p.name).join(', ')}` : '') + '.');
-      const dio = designed.filter((p) => p.kind === 'diode'), sw = designed.filter((p) => p.kind !== 'diode');
-      const list = (a) => a.map((p) => p.name).join(', '), are = (a) => (a.length > 1 ? 'are' : 'is');
-      if (dio.length) bits.push(`${list(dio)} ${are(dio)} conducting as designed (clipping or rectifying)${firstFault && first && first.kind === 'diode' ? ', starting before ' + firstFault.name : ''}.`);
-      if (sw.length) bits.push(`${list(sw)} ${are(sw)} switching between ${sw.length > 1 ? 'their' : 'its'} limits as designed (oscillator or comparator).`);
-      summary = bits.join(' ');
-    }
+    const near = out.filter((p) => p.status === 'near' && !p.byDesign && p.role !== 'supply');
+    // Summary: the signal-path verdict first, in plain words, then what is clipping on purpose.
+    // No brackets: the UI inserts the time after "<name> clips first".
+    const list = (a) => (a.length > 1 ? a.slice(0, -1).map((p) => p.name).join(', ') + ' and ' + a[a.length - 1].name : a[0].name);
+    const are = (a) => (a.length > 1 ? 'are' : 'is');
+    const brief = (d) => d.replace(/\s*\([^()]*\)/g, '').replace(/\.$/, '');
+    const active = out.filter((p) => p.byDesign && p.status !== 'ok' && p.role !== 'supply');
+    const bits = [];
+    if (firstFault) {
+      const d = brief(firstFault.detail);
+      bits.push(`${firstFault.name} clips first: ${d.charAt(0).toLowerCase() + d.slice(1)}.` + (faults.length > 1 ? ` Also clipping: ${list(faults.slice(1))}.` : ''));
+    } else if (near.length) bits.push(`Nothing in the signal path clips; closest to its limits: ${near.map((p) => p.name).join(', ')}.`);
+    else if (active.some((p) => p.kind === 'diode' || p.role === 'fuzz')) bits.push('Nothing in the signal path clips by accident.');
+    else bits.push('The signal path stays clean: nothing clips.');
+    const grp = (f) => active.filter(f);
+    const cl = grp((p) => p.kind === 'diode' && p.role === 'clipper' && p.status === 'clip');
+    const cn = grp((p) => p.kind === 'diode' && p.role === 'clipper' && p.status === 'near');
+    const rc = grp((p) => p.kind === 'diode' && p.role !== 'clipper' && p.status === 'clip');
+    const rn = grp((p) => p.kind === 'diode' && p.role !== 'clipper' && p.status === 'near');
+    const fz = grp((p) => p.role === 'fuzz');
+    const sw = grp((p) => p.kind !== 'diode' && p.role !== 'fuzz');
+    if (cl.length) bits.push(`The clipping diode${cl.length > 1 ? 's' : ''} ${list(cl)} ${are(cl)} clipping the peaks, as designed${firstFault && first && first.kind === 'diode' && cl.includes(first) ? ', starting before ' + firstFault.name : ''}.`);
+    if (cn.length) bits.push(`The clipping diode${cn.length > 1 ? 's' : ''} ${list(cn)} ${are(cn)} just starting to round the peaks, which is ${cn.length > 1 ? 'their' : 'its'} job.`);
+    if (rc.length) bits.push(`${list(rc)} ${rc.length > 1 ? 'conduct' : 'conducts'} on part of each cycle, shaping the signal as designed.`);
+    if (rn.length) bits.push(`${list(rn)} ${are(rn)} just starting to conduct and rectify the signal.`);
+    if (fz.length) bits.push(`${list(fz)} ${are(fz)} driven into saturation and cut-off, which is how a fuzz makes its sound.`);
+    if (sw.length) bits.push(`${list(sw)} ${sw.length > 1 ? 'are oscillators or comparators' : 'is an oscillator or comparator'}, switching between ${sw.length > 1 ? 'their' : 'its'} limits as designed.`);
+    const summary = bits.join(' ');
     const byId = {};
     for (const p of out) byId[p.id] = p;
     return { parts: out, byId, first, firstFault, summary, window: n ? [time[0], time[n - 1]] : [0, 0] };

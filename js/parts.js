@@ -323,6 +323,8 @@ Iq vcc vee ${num(m.iq || 1.4e-3)}
         const src = p.props.source in SOURCES ? SOURCES[p.props.source] : SOURCES[Object.keys(SOURCES)[0]];
         const at = src ? `${p.name}_s` : N('o');
         const sig = ctx.opts && ctx.opts.inputPwl ? `PWL(${ctx.opts.inputPwl})` : `DC 0 AC 1 SIN(0 ${num(isFinite(a) ? a : 0.1)} ${num(isFinite(f) ? f : 220)})`;
+        // the guitar's own (open-circuit) signal: the source's node, or the jack itself when ideal
+        ctx.srcNode = at;
         const lines = [`V${p.name} ${at} 0 ${sig}`];
         if (src) {
           const ic = ctx.opts && ctx.opts.lIc && ctx.opts.lIc[('l' + p.name + '_s').toLowerCase()];

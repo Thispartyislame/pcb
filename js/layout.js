@@ -130,7 +130,13 @@
     c = startA + colsA.length + 1;
     offR.forEach(placeOff);
     const cols = c + 1;
-    return { kind: 'stripboard', rows, cols, rowNets, parts, links, cuts, off, notes };
+    const L = { kind: 'stripboard', rows, cols, rowNets, parts, links, cuts, off, notes };
+    // drop cuts that separate nothing (e.g. after the last package, or between a pin and empty holes):
+    // fewer cuts to make, and the board check must still be clean without each one
+    if (W.verifyLayout && !W.verifyLayout(doc, L).length) {
+      for (let i = cuts.length - 1; i >= 0; i--) { const cut = cuts.splice(i, 1)[0]; if (W.verifyLayout(doc, L).length) cuts.splice(i, 0, cut); }
+    }
+    return L;
   };
 
   // ---------------- breadboard ----------------
@@ -278,12 +284,17 @@
     }
     const problems = [];
     const pins = [];
+    const seenPad = new Set();
     for (const c of comps) for (const [pad, n] of c.pins) {
+      seenPad.add(c.ref + ':' + pad);
       if (!n) continue;
       const h = padHole.get(c.ref + ':' + pad);
       if (!h) { if (L.parts.some((p) => p.ref === c.ref) || L.off.some((o) => o.ref === c.ref)) problems.push(`${c.ref} pin ${pad} has no hole`); continue; }
       pins.push({ id: c.ref + '.' + pad, net: n, root: find(h) });
     }
+    // unused chip pins (half B of an op-amp, NC pins) must not end up joined to anything either
+    for (const [k, h] of padHole) if (!seenPad.has(k) || !(comps.find((c) => c.ref === k.slice(0, k.lastIndexOf(':'))) || { pins: [] }).pins.some(([pd, n]) => n && k.endsWith(':' + pd)))
+      pins.push({ id: k.replace(/:(?=[^:]*$)/, '.'), net: '(unused ' + k + ')', root: find(h) });
     for (let i = 0; i < pins.length; i++) for (let j = i + 1; j < pins.length; j++) {
       const same = pins[i].net === pins[j].net, joined = pins[i].root === pins[j].root;
       if (same && !joined) problems.push(`${pins[i].id} and ${pins[j].id} should be joined but aren't`);

@@ -166,7 +166,8 @@
   // Knob changes re-render while the previous setting keeps playing; every render is cached, and
   // while you listen the settings next to the current one are rendered in the background.
   const P = { on: true, playing: null, cache: new Map(), srcCache: new Map(), dryCache: new Map(), job: null, bg: null, bgTimer: 0, timer: 0, tok: 0,
-    subs: new Set(), st: { phase: 'idle', progress: 0, etaSeconds: null, quality: null, hearing: 'none', prefetch: null }, speed: {}, bytes: 0, prefetchOn: true };
+    subs: new Set(), st: { phase: 'idle', progress: 0, etaSeconds: null, quality: null, hearing: 'none', prefetch: null }, speed: {}, bytes: 0, prefetchOn: true,
+    levels: new Map(), swapSeq: 0, quietUntil: 0 };
   function pedal() {
     let el = $('#pedalview');
     if (!el) { el = document.createElement('section'); el.id = 'pedalview'; el.className = 'pedalview'; document.body.appendChild(el); }
@@ -211,7 +212,7 @@
     };
     $('#pv-play').onclick = () => (P.playing ? stop(true) : play());
     $('#pv-guitar').onclick = () => { stop(true); W.openGuitar(); };
-    for (const id of ['#pv-src', '#pv-amp', '#pv-level']) $(id).onchange = () => { if (P.playing) { stop(true); play(); } };
+    for (const id of ['#pv-src', '#pv-amp', '#pv-level']) $(id).onchange = () => W.pedalPlayback.restart();
     pvOpen();
   }
 
@@ -284,7 +285,7 @@
   // the speaker cabinet choice (the same control in Hear it, the pedal view and Compare): the
   // built-in designed cabinet, or the user's impulse-response .wav (W.cab, js/audio.js)
   W.cabControl = {
-    html: (pf) => `<div class="field au-cabsel"><span>Cabinet</span><div class="au-file"><select id="${pf}-cabsel" aria-label="Speaker cabinet"><option value="builtin">Built-in (designed)</option><option value="file">Your IR file…</option></select><button id="${pf}-ir-btn">Load .wav</button></div>
+    html: (pf) => `<div class="field au-cabsel"><span>Cabinet</span><div class="au-file"><select id="${pf}-cabsel" aria-label="Speaker cabinet"><option value="builtin">Built-in (designed)</option><option value="file">Your IR file</option></select><button id="${pf}-ir-btn">Load .wav</button></div>
       <span id="${pf}-ir-name" class="muted small"></span></div><input type="file" id="${pf}-ir" accept=".wav,.wave,audio/wav,audio/x-wav,audio/*" hidden>`,
     // wire it up; say(text, bad) shows messages. Returns an unsubscribe function.
     bind(pf, say) {
@@ -297,7 +298,7 @@
       };
       show();
       sel.addEventListener('change', () => {
-        if (sel.value === 'file' && !W.cab.hasFile()) { sel.value = 'builtin'; inp.click(); return; }
+        if (sel.value === 'file' && !W.cab.hasFile()) { sel.value = 'builtin'; say('No cabinet file loaded yet: press Load .wav to choose one.'); return; }
         W.cab.use(sel.value);
       });
       btn.addEventListener('click', () => inp.click());
@@ -319,6 +320,8 @@
     const box = $('#pv-pedal'); if (!box) return;
     box.innerHTML = pedalSvg(W.app.doc, { width: 300, interactive: true, on: P.on });
     // knobs: drag vertically or scroll
+    // reaching for a control: background pre-rendering steps aside so the page answers at once
+    box.querySelectorAll('[data-knob], [data-switch]').forEach((g) => { for (const ev of ['pointerenter', 'pointerdown', 'wheel', 'focus']) g.addEventListener(ev, () => W.pedalPlayback.userActive(), { passive: true }); });
     box.querySelectorAll('[data-knob]').forEach((g) => {
       const id = g.dataset.knob;
       const set = (v) => { v = Math.max(0, Math.min(1, v)); W.app.setKnob(id, v); g.querySelector('.knob-ptr').setAttribute('transform', `rotate(${ang(v)})`); onKnob(); graphNow(); };
@@ -350,16 +353,35 @@
   // Knob positions are rendered on 5% steps (what the wheel and arrow keys move by), so a setting
   // reached twice, or one pre-rendered as a neighbour, is found in the cache.
   const STEP = 0.05, CACHE_BYTES = 80e6, DEBOUNCE = 350;
+  // seconds of audio per simulator run: shorter runs keep the page responsive while you listen
+  // (measured on the overdrive: same total time at 0.02 as 0.05, longest freeze ~120 ms not ~280 ms;
+  // 0.01 is ~20% slower overall but keeps nearly every run under 50 ms, right for background work)
+  // Runs are also sized to take about FG_RUN_MS each (ngspice's cost varies with the signal).
+  const FG_CHUNK = 0.02, FG_RUN_MS = 80;
+  // loudness: each circuit gets ONE playback gain (set from the first setting heard, so it plays at a
+  // comfortable level), kept for all its knob settings, so Level/Volume/Drive changes are heard as
+  // they are. Safety: no setting plays more than SAFE x (+12 dB) that reference loudness.
+  const REF_RMS = 0.1, SAFE = 4;
   const snap = (v) => Math.max(0, Math.min(1, Math.round(+v / STEP) * STEP));
   const snapDoc = (doc) => { const d = JSON.parse(JSON.stringify(doc)); for (const p of d.parts) if (p.type === 'pot') p.props.pos = +snap(p.props.pos).toFixed(2); return d; };
   // the loop: a short musical phrase of the chosen clip (a whole bar of the riff, two chords...)
   const loopSecs = (id) => (id === 'file' ? 3 : (W.CLIPS.find((c) => c.id === id) || {}).loop || 3);
-  const srcKeyOf = () => JSON.stringify({ clip: $('#pv-src').value, lvl: $('#pv-level').value, f: $('#pv-src').value === 'file' ? AI().S.fileName : '' });
+  // your own recording is identified by its content, not just its name
+  const sigCache = new WeakMap();
+  const fileSig = (a) => {
+    if (!a) return '';
+    if (!sigCache.has(a)) { let h = 2166136261 >>> 0; for (let i = 0; i < a.length; i += 31) { h ^= Math.round(a[i] * 32767) & 0xffff; h = Math.imul(h, 16777619) >>> 0; } sigCache.set(a, a.length + ':' + h.toString(36)); }
+    return sigCache.get(a);
+  };
+  const srcKeyOf = () => JSON.stringify({ clip: $('#pv-src').value, lvl: $('#pv-level').value, f: $('#pv-src').value === 'file' ? AI().S.fileName + '|' + fileSig(AI().S.file) : '' });
   // everything after the circuit: amp, room, cabinet (designed or the user's IR file)
   const ampKeyOf = () => JSON.stringify({ amp: $('#pv-amp').value, room: !!($('#au-room') && $('#au-room').checked), cab: W.cab ? W.cab.key() : '' });
   // the whole circuit is in the key (values, wiring, supply), so any change re-renders instead of replaying old audio
   const keyOfDoc = (d) => JSON.stringify({ parts: d.parts.map((p) => [p.type, p.x, p.y, p.rot, p.flip, p.type === 'pot' ? { ...p.props, pos: +snap(p.props.pos).toFixed(2) } : p.props]), wires: d.wires, pw: d.power, cp: d.customPower, src: srcKeyOf() });
   const keyOf = () => keyOfDoc(W.app.doc);
+  // the circuit without its knob and switch settings: all settings of one pedal share a playback gain
+  const isCtl = (p) => p.type === 'pot' || p.type === 'spdt' || p.type === 'spst';
+  const circKeyOfDoc = (d) => JSON.stringify({ parts: d.parts.map((p) => [p.type, p.x, p.y, p.rot, p.flip, isCtl(p) ? { ...p.props, pos: null } : p.props]), wires: d.wires, pw: d.power, cp: d.customPower, src: srcKeyOf() });
 
   function msg(t, bad) { const m = $('#pv-msg'); if (m) { m.textContent = t; m.classList.toggle('bad', !!bad); } }
   function status(t) { const m = $('#pv-status'); if (m) m.textContent = t; }
@@ -372,23 +394,48 @@
   }
   const hearing = () => { const pl = P.playing; if (!pl || pl.t0 == null) return 'none'; if (!P.on) return 'bypass'; if (!pl.a) return 'none'; return pl.wetKey === keyOf() ? 'pedal' : 'previous'; };
 
-  // the guitar clip (the same take for every setting, so the cache compares like with like)
+  // the guitar loop (the same take for every setting, so the cache compares like with like). It is
+  // seamless: notes ringing past the end wrap onto the start, a recording crossfades into itself.
   async function getSrc() {
     const k = srcKeyOf();
     if (P.srcCache.has(k)) return P.srcCache.get(k);
     const id = $('#pv-src').value, n = Math.round(R * loopSecs(id));
-    let x = id === 'file' ? AI().normalize(AI().S.file.slice(0, n)) : AI().makeClip(id).slice(0, n);
+    let x = id === 'file' ? AI().loopRecording(AI().S.file, n) : AI().loopClip(id);
     x = x.map((v) => v * +$('#pv-level').value);
     const s = { x, key: k };
+    if (P.srcCache.size > 8) P.srcCache.delete(P.srcCache.keys().next().value);
     P.srcCache.set(k, s);
     return s;
+  }
+  // a loop through the amp, cabinet and room as it sounds when repeating: the end of the loop is
+  // played into them first, so their tails (cabinet, room, model) carry over the wrap
+  async function ampLoop(x) {
+    const n = x.length, w = Math.min(n, Math.round(R * 1.0)), inp = new Float32Array(w + n);
+    inp.set(x.subarray(n - w), 0); inp.set(x, w);
+    const y = await AI().runAmp($('#pv-amp').value, inp, 0, null, () => false);
+    return fitLen(y.subarray(w), n).slice();
+  }
+  // seconds of the loop's end played into the circuit before the loop itself, so the render starts
+  // as if the loop had been going round: ringing notes, echo repeats and settled bias carry over the wrap
+  const preRollSecs = (doc) => (doc.parts.some((p) => p.type === 'echo') ? 1.0 : 0.3);
+  async function renderLoop(doc, x, q, onProgress, isCancelled, opts) {
+    const n = x.length, pre = Math.min(n, Math.round(R * preRollSecs(doc))), inp = new Float32Array(pre + n);
+    inp.set(x.subarray(n - pre), 0); inp.set(x, pre);
+    const fi = Math.round(R * 0.02); for (let i = 0; i < fi && i < pre; i++) inp[i] *= i / fi;
+    const out = await W.renderCircuit(doc, inp, q, onProgress, isCancelled, opts);
+    const y = fitLen(out.subarray(Math.min(pre, out.length)), n).slice();
+    // the pre-roll's last 50 ms had the same input as the loop's last 50 ms; fading into it at the end
+    // makes the wrap continuous even where the circuit isn't periodic (an LFO's phase, for one)
+    const X = Math.min(pre, Math.round(R * 0.05), n >> 2);
+    for (let i = 0; i < X; i++) { const w = 0.5 - 0.5 * Math.cos((Math.PI * (i + 1)) / X), k = n - X + i, j = pre - X + i; if (j >= 0 && j < out.length) y[k] = y[k] * (1 - w) + out[j] * w; }
+    return y;
   }
   // the clip through the amp with no pedal (quick: no circuit simulation), for the footswitch
   async function getDry() {
     const src = await getSrc(), k = src.key + ampKeyOf();
     if (P.dryCache.has(k)) return P.dryCache.get(k);
-    const dry = await AI().runAmp($('#pv-amp').value, src.x, 0, null, () => false);
-    const d = { x: src.x, dry, norm: 0.1 / Math.max(1e-6, W.dsp.rms(dry)) };
+    const dry = await ampLoop(src.x), r = W.dsp.rms(dry);
+    const d = { x: src.x, dry, rms: r, norm: REF_RMS / Math.max(1e-6, r) };
     if (P.dryCache.size > 8) P.dryCache.delete(P.dryCache.keys().next().value);
     P.dryCache.set(k, d);
     return d;
@@ -396,15 +443,16 @@
   // cache: circuit output per setting; the amp/cabinet is applied on use (about 40 ms), so changing
   // the amp or cabinet doesn't need the circuit simulated again
   const bytesOf = (e) => 4 * (e.out.length + (e.wet ? e.wet.length : 0));
-  function store(key, out, q) {
-    const old = P.cache.get(key);
-    if (old) { P.bytes -= bytesOf(old); P.cache.delete(key); }
-    const e = { key, out, q, wet: null, wetAmp: null, norm: 1 };
-    P.cache.set(key, e); P.bytes += bytesOf(e);
+  function recount() { let b = 0; for (const e of P.cache.values()) b += bytesOf(e); P.bytes = b; }
+  function store(key, out, q, circ) {
+    P.cache.delete(key);
+    const e = { key, out, q, circ, wet: null, wetAmp: null, rms: 0 };
+    P.cache.set(key, e);
     trim();
     return e;
   }
   function trim() {
+    recount();
     // oldest first, but never what is playing or being worked on
     for (const [k, e] of P.cache) {
       if (P.bytes <= CACHE_BYTES || P.cache.size <= 2) break;
@@ -412,20 +460,43 @@
       P.bytes -= bytesOf(e); P.cache.delete(k);
     }
   }
-  function touch(e) { P.cache.delete(e.key); P.cache.set(e.key, e); } // most recently used goes last
+  // most recently used goes last (only if it is still cached: an evicted entry is not brought back)
+  function touch(e) { if (P.cache.get(e.key) !== e) return; P.cache.delete(e.key); P.cache.set(e.key, e); }
   async function wetOf(e) {
     const ak = ampKeyOf();
-    if (e.wetAmp !== ak) {
-      const wet = await AI().runAmp($('#pv-amp').value, e.out, 0, null, () => false);
-      P.bytes -= bytesOf(e); e.wet = wet; e.wetAmp = ak; e.norm = 0.1 / Math.max(1e-6, W.dsp.rms(wet)); P.bytes += bytesOf(e);
-    }
-    return e;
+    if (e.wetAmp === ak) return e;
+    if (e.pending && e.pendingAmp === ak) return e.pending; // already being worked out
+    e.pendingAmp = ak;
+    e.pending = (async () => {
+      try {
+        const wet = await ampLoop(e.out);
+        if (e.pendingAmp === ak) { e.wet = wet; e.wetAmp = ak; e.rms = W.dsp.rms(wet); }
+      } finally { if (e.pendingAmp === ak) { e.pending = null; e.pendingAmp = null; } }
+      recount();
+      return e;
+    })();
+    return e.pending;
   }
   const fitLen = (a, n) => { if (a.length === n) return a; const o = new Float32Array(n); o.set(a.subarray(0, n)); return o; };
+  // the playback gain of a setting: the circuit's own gain, capped against huge jumps
+  function gainOf(e, pl) {
+    const k = e.circ + '|' + e.wetAmp, r = Math.max(1e-6, e.rms);
+    let g = P.levels.get(k);
+    if (g == null) {
+      // a first setting that is nearly silent or extremely loud shouldn't set the level for the rest
+      g = Math.max(pl.dry.norm / SAFE, Math.min(pl.dry.norm * SAFE, REF_RMS / r));
+      if (P.levels.size > 40) P.levels.delete(P.levels.keys().next().value);
+      P.levels.set(k, g);
+    }
+    return { g: Math.min(g, (REF_RMS * SAFE) / r), ref: g };
+  }
 
-  async function play() {
+  // Play (again=true: amp, cabinet, clip or level changed while playing; a circuit render already
+  // under way for the same setting carries on instead of starting over)
+  async function play(again) {
     const c = AI().ac(); if (c.state === 'suspended') await c.resume();
-    stop(true);
+    const keep = again === true && P.job && !P.job.cancel && P.job.key === keyOf();
+    stop(!keep);
     const tok = P.tok;
     $('#pv-play').textContent = '■ Stop';
     let d;
@@ -433,9 +504,9 @@
     if (tok !== P.tok) return; // stopped (or Play pressed again) while the clip was being prepared
     const lim = c.createDynamicsCompressor(); lim.threshold.value = -3; lim.ratio.value = 20; lim.attack.value = 0.002; lim.release.value = 0.1; lim.connect(c.destination);
     // nothing sounds until there is something to hear: the pedal (footswitch on) or the bypassed guitar (off)
-    P.playing = { a: null, b: null, lim, t0: null, dry: d, dur: d.x.length / R, norm: null, wetKey: null };
+    P.playing = { a: null, b: null, lim, t0: null, dry: d, dur: d.x.length / R, norm: null, ref: null, wetKey: null, wetAmp: null };
     const hit = P.cache.get(keyOf());
-    if (hit) { await useEntry(hit); if (tok === P.tok) settle(hit); return; }
+    if (hit) { const ok = await useEntry(hit); if (ok && tok === P.tok) settle(hit); return; }
     setGains();
     msg(P.on ? 'Simulating the circuit… the pedal starts playing as soon as it is ready.' : 'Playing with the pedal off. Click the footswitch to turn it on.');
     update();
@@ -455,31 +526,40 @@
     s.start(when, offset);
     return { s, g };
   }
-  // swap in a rendered pedal sound, crossfading at the same point of the loop
+  // swap in a rendered pedal sound, crossfading at the same point of the loop. Resolves true if it
+  // was swapped in (or already playing), false if it was dropped: a later swap or Stop won, or the
+  // knob has moved on to another setting while its amp/cabinet was being applied.
   async function useEntry(e) {
-    const pl = P.playing; if (!pl) return;
+    const pl = P.playing; if (!pl) return false;
+    const seq = ++P.swapSeq;
     await wetOf(e);
-    if (P.playing !== pl) return;
+    if (P.playing !== pl || seq !== P.swapSeq) return false;
+    if (pl.a && e.key !== keyOf()) return false; // something is playing already; wait for the current setting
     touch(e);
+    if (pl.a && pl.wetKey === e.key && pl.q === e.q && pl.wetAmp === e.wetAmp && pl.wet === e.wet) { emit({ hearing: hearing(), quality: e.q }); return true; }
     ensureStarted();
     const c = AI().ac(), when = Math.max(c.currentTime + 0.03, pl.t0);
     const old = pl.a;
     pl.a = loop(fitLen(e.wet, pl.dry.x.length), pl.lim, when);
-    pl.norm = e.norm; pl.wetKey = e.key; pl.q = e.q;
+    const gn = gainOf(e, pl);
+    pl.norm = gn.g; pl.ref = gn.ref; pl.wetKey = e.key; pl.q = e.q; pl.wetAmp = e.wetAmp; pl.wet = e.wet;
     if (old) { old.g.gain.setTargetAtTime(0, when, 0.03); setTimeout(() => { try { old.s.stop(); } catch {} }, 400); }
     setGains(when);
     const cur = e.key === keyOf();
     status(cur && e.q === 'fast' ? 'Quick preview of this setting; full quality on its way…' : '');
     msg(P.on ? 'Playing. Turn the knobs, or click the footswitch to compare with the pedal off.' : 'Playing with the pedal off. Click the footswitch to turn it on.');
     emit({ hearing: hearing(), quality: e.q });
+    return true;
   }
   function setGains(when) {
     const pl = P.playing; if (!pl) return;
     if (!P.on) ensureStarted(); // footswitch off: the guitar straight into the amp plays at once, on purpose
     const c = AI().ac(), t = Math.max(c.currentTime, when || 0);
     if (pl.a) pl.a.g.gain.setTargetAtTime(P.on ? pl.norm : 0, t, 0.02);
-    // the bypassed guitar plays at the pedal's level once that's known, so on/off compares fairly
-    if (pl.b) pl.b.g.gain.setTargetAtTime(P.on ? 0 : pl.norm || pl.dry.norm, t, 0.02);
+    // the bypassed guitar gets the same playback gain as the pedal (both are volts into the amp), so
+    // on/off compares the way a real pedal does: a boost is louder, a cut quieter
+    const byp = pl.ref ? Math.min(pl.ref, (REF_RMS * SAFE) / Math.max(1e-6, pl.dry.rms)) : pl.dry.norm;
+    if (pl.b) pl.b.g.gain.setTargetAtTime(P.on ? 0 : byp, t, 0.02);
     emit({ hearing: hearing() });
   }
   // after jumping to a cached sound: stop work on other settings, and finish this one if only the quick version exists
@@ -487,13 +567,25 @@
     if (P.job && P.job.key !== keyOf()) { P.job.cancel = true; P.job = null; progress(null); }
     if (e.q !== 'best') update(); else { emit({ phase: 'playing', progress: 1, etaSeconds: 0 }); scheduleBackground(); }
   }
+  // the loading state of a render that is still the one you're waiting for
+  function emitJob(job) { emit({ phase: job.phase, progress: job.f || 0, etaSeconds: eta(job.q, job.f || 0, job), quality: job.q, hearing: hearing() }); }
   function onKnob() {
     // wait until the knob settles, then re-simulate; the previous setting keeps playing meanwhile
     clearTimeout(P.timer);
     if (!P.playing) return;
     stopBackground(); // the simulator is needed for this setting now
-    const hit = P.cache.get(keyOf());
-    if (hit) { const pl = P.playing; useEntry(hit).then(() => { if (P.playing === pl && hit.key === keyOf()) settle(hit); }); return; }
+    const key = keyOf();
+    // a render for a setting you've turned away from no longer reports progress (it is cancelled
+    // when the new render starts, or picks up again if you turn back)
+    if (P.job) P.job.quiet = P.job.key !== key;
+    const hit = P.cache.get(key);
+    if (hit) {
+      if (P.job && P.job.key !== key) { P.job.cancel = true; P.job = null; progress(null); }
+      const pl = P.playing;
+      useEntry(hit).then((ok) => { if (ok && P.playing === pl && hit.key === keyOf()) settle(hit); });
+      return;
+    }
+    if (P.job && P.job.key === key) { emitJob(P.job); return; } // back to the setting being rendered
     status('Knob moved: working out the new sound…');
     emit({ phase: 'rendering', progress: 0, etaSeconds: eta('fast', 0, null), quality: 'fast', hearing: hearing() });
     P.timer = setTimeout(update, DEBOUNCE);
@@ -512,46 +604,52 @@
     clearTimeout(P.timer);
     if (!P.playing) return;
     const key = keyOf();
-    if (P.job && P.job.key === key) return; // already on it
+    if (P.job && P.job.key === key) { P.job.quiet = false; emitJob(P.job); return; } // already on it
     if (P.job) P.job.cancel = true;
     stopBackground();
-    const job = { key, cancel: false, doc: snapDoc(W.app.doc) }; // the circuit exactly as the key describes it
+    const job = { key, cancel: false, quiet: false, doc: snapDoc(W.app.doc), phase: 'rendering', q: 'fast', f: 0 }; // the circuit exactly as the key describes it
     P.job = job;
-    const pl = P.playing;
+    const live = () => !job.cancel && P.job === job && !!P.playing;
     try {
       const src = await getSrc();
       for (const q of ['fast', 'best']) {
+        if (!live()) return;
         const have = P.cache.get(key);
-        if (have && (have.q === 'best' || q === 'fast')) { if (pl.wetKey !== key || pl.q !== have.q) await useEntry(have); continue; }
+        if (have && (have.q === 'best' || q === 'fast')) { const pl = P.playing; if (!job.quiet && (pl.wetKey !== key || pl.q !== have.q)) await useEntry(have); continue; }
         const first = q === 'fast';
         if (first) status('Simulating the circuit…');
-        job.t0 = performance.now();
-        emit({ phase: first ? 'rendering' : 'upgrading', progress: 0, etaSeconds: eta(q, 0, null), quality: q, hearing: hearing() });
-        const out = await W.renderCircuit(job.doc, src.x, q, (f) => {
-          if (P.job !== job) return;
+        job.t0 = performance.now(); job.phase = first ? 'rendering' : 'upgrading'; job.q = q; job.f = 0;
+        if (!job.quiet) emitJob(job);
+        const out = await renderLoop(job.doc, src.x, q, (f) => {
+          job.f = f;
+          if (P.job !== job || job.quiet) return;
           progress(f);
           if (first) status(`Simulating the circuit… ${Math.round(f * 100)}%`);
           emit({ progress: f, etaSeconds: eta(q, f, job) });
-        }, () => job.cancel || P.job !== job);
+        }, () => job.cancel || P.job !== job, { chunk: FG_CHUNK, targetMs: FG_RUN_MS });
         P.speed[sigOf(job.doc) + q] = (performance.now() - job.t0) / 1000 / (src.x.length / R);
-        const e = store(key, fitLen(out, src.x.length), q);
-        if (P.job !== job || P.playing !== pl) return;
-        await useEntry(e);
+        const e = store(key, out, q, circKeyOfDoc(job.doc));
+        if (!live()) return;
+        if (!job.quiet) await useEntry(e);
       }
     } catch (e) {
       if (e.message !== 'cancelled') { job.failed = true; msg(e.message, true); status(''); if (P.job === job) emit({ phase: P.playing && P.playing.a ? 'playing' : 'idle', progress: 0, etaSeconds: null, error: e.message }); }
     } finally {
       if (P.job === job) {
         P.job = null; progress(null);
-        if (P.playing && !job.cancel && !job.failed && P.st.phase !== 'idle') { emit({ phase: 'playing', progress: 1, etaSeconds: 0, error: null }); scheduleBackground(); }
+        if (P.playing && !job.cancel && !job.failed && !job.quiet && P.st.phase !== 'idle') { emit({ phase: 'playing', progress: 1, etaSeconds: 0, error: null }); scheduleBackground(); }
       }
     }
   }
 
   // ---- background pre-rendering of neighbouring settings ----
   // While you listen, settings one step (5%) and four steps (20%) either side of each knob, then
-  // each switch flipped, are rendered at the quick quality. Low priority: stops the moment a knob
-  // moves or anything else needs the simulator, and the cache stays under CACHE_BYTES.
+  // each switch flipped, are rendered at the quick quality. Low priority and polite: short simulator
+  // runs with gaps between them (the page stays responsive), paused while you reach for a knob
+  // (userActive), stopped the moment a knob moves or anything else needs the simulator, and the cache
+  // stays under CACHE_BYTES.
+  // each simulator run is sized to take about BG_RUN_MS (under the 50 ms that makes a page feel stuck)
+  const BG_CHUNK = 0.01, BG_RUN_MS = 30, BG_GAP = 15, QUIET_MS = 1500;
   function neighbours(doc) {
     const pots = doc.parts.filter((p) => p.type === 'pot'), sws = doc.parts.filter((p) => p.type === 'spdt' || (p.type === 'spst' && !/S\d|ROM/.test(p.props.knobName || '')));
     const out = [];
@@ -567,18 +665,31 @@
     clearTimeout(P.bgTimer);
     if (P.bg) { P.bg.cancel = true; P.bg = null; if (P.st.prefetch) emit({ prefetch: null }); }
   }
-  function scheduleBackground() {
+  function scheduleBackground(ms) {
     stopBackground();
     if (!P.prefetchOn) return;
-    P.bgTimer = setTimeout(background, 800);
+    P.bgTimer = setTimeout(background, Math.max(ms || 800, P.quietUntil - performance.now()));
   }
+  // the user is reaching for a control: background work pauses at the end of the simulator run in
+  // progress (sized to about BG_RUN_MS) and stays paused until QUIET_MS after the
+  // last sign of activity; nothing already done is lost. A knob actually moving cancels it (onKnob).
+  function userActive() { P.quietUntil = performance.now() + QUIET_MS; }
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   async function background() {
+    P.bgTimer = 0;
     if (!P.playing || P.job || P.bg) return;
+    if (performance.now() < P.quietUntil) { scheduleBackground(P.quietUntil - performance.now()); return; }
     const bg = { cancel: false }, base = snapDoc(W.app.doc), baseKey = keyOf(), pl = P.playing;
     const todo = neighbours(base).filter((d) => !P.cache.has(keyOfDoc(d)));
     if (!todo.length) return;
     P.bg = bg;
     const live = () => !bg.cancel && P.bg === bg && P.playing === pl && !P.job && keyOf() === baseKey;
+    // between simulator runs: a gap, then wait for an idle moment, and not while you're at the controls
+    const pause = async () => {
+      await sleep(BG_GAP);
+      if (window.requestIdleCallback) await new Promise((r) => requestIdleCallback(r, { timeout: 250 }));
+      while (live() && performance.now() < P.quietUntil) await sleep(100);
+    };
     try {
       const src = await getSrc();
       let done = 0;
@@ -588,9 +699,9 @@
         const k = keyOfDoc(d);
         if (P.cache.has(k)) { done++; continue; }
         emit({ prefetch: { done, total: todo.length } });
-        const out = await W.renderCircuit(d, src.x, 'fast', () => {}, () => !live());
+        const out = await renderLoop(d, src.x, 'fast', () => {}, () => !live(), { chunk: BG_CHUNK, targetMs: BG_RUN_MS, pause });
         if (!live()) return;
-        store(k, fitLen(out, src.x.length), 'fast');
+        store(k, out, 'fast', circKeyOfDoc(d));
         done++;
       }
       emit({ prefetch: { done, total: todo.length } });
@@ -600,6 +711,7 @@
 
   function stop(cancel) {
     P.tok = (P.tok || 0) + 1;
+    P.swapSeq++;
     clearTimeout(P.timer);
     stopBackground();
     if (cancel && P.job) { P.job.cancel = true; P.job = null; progress(null); }
@@ -609,7 +721,7 @@
     if (P.st.phase !== 'idle' || P.st.hearing !== 'none') emit({ phase: 'idle', progress: 0, etaSeconds: null, quality: null, hearing: 'none', prefetch: null });
   }
   // a different cabinet changes the sound after the circuit: re-apply it to what's playing
-  if (W.cab) W.cab.onChange(() => { if (P.playing) play(); });
+  if (W.cab) W.cab.onChange(() => { if (P.playing) play(true); });
 
   // Interface for the pedal view (dev-ui): loading state and controls.
   //   onState(cb) -> unsubscribe; cb({ phase, progress, etaSeconds, quality, hearing, prefetch, error })
@@ -620,10 +732,15 @@
   //     hearing: 'none' (silent, waiting for the first render) | 'pedal' | 'previous' (the last
   //            setting, while the new one renders) | 'bypass' (footswitch off);
   //     prefetch: null or { done, total } while neighbouring settings are pre-rendered.
+  //   restart(): after the amp, cabinet, clip or level changed while playing (keeps a circuit render
+  //     that is still valid). userActive(): call when the user reaches for a control (pointerenter,
+  //     pointerdown, wheel, focus): background pre-rendering steps aside at once and resumes later.
   W.pedalPlayback = {
     onState(cb) { P.subs.add(cb); try { cb({ ...P.st }); } catch {} return () => P.subs.delete(cb); },
     state: () => ({ ...P.st }),
-    play, stop: () => stop(true), isPlaying: () => !!P.playing,
+    play: () => play(), stop: () => stop(true), isPlaying: () => !!P.playing,
+    restart: () => (P.playing ? play(true) : undefined),
+    userActive,
     setPrefetch(on) { P.prefetchOn = !!on; if (!on) stopBackground(); },
     // test hooks
     _entry: () => P.cache.get(keyOf()) || null, _keyOf: keyOf, _P: P,

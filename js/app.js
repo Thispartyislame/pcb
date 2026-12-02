@@ -71,6 +71,7 @@
     fillKnobMenu();
     if (!opts.noRun) rerunSoon(opts.fast ? 30 : 250);
     else docGen++;
+    if (A.hasRun) drawPlots(); // graphs from before this change fade until they are redone
   }
 
   // Cheap checks while drawing (no simulation)
@@ -161,7 +162,9 @@
     const r = await W.sim.run(ac.netlist);
     if (!r.result) return null;
     const vec = (n) => { const d = r.result.data.find((x) => x.name.toLowerCase() === n.toLowerCase()); return d ? Array.from(d.values) : null; };
-    const fv = vec('frequency'), vo = vec(`v(${ctx.outputNet})`), vi = vec(`v(${ctx.inputNet})`);
+    // relative to the guitar's own signal (before its pickup), so the pickup's loading shows: a
+    // fuzz or treble booster that loads the pickup loses treble here as it does on a real guitar
+    const fv = vec('frequency'), vo = vec(`v(${ctx.outputNet})`), vi = (ac.srcNode && vec(`v(${ac.srcNode})`)) || vec(`v(${ctx.inputNet})`);
     if (!fv || !vo || !vi) return null;
     const mag = (c) => Math.max(1e-12, Math.hypot(c.real, c.img));
     return { f: fv.map((x) => (typeof x === 'object' ? x.real : x)), db: vo.map((o, i) => 20 * Math.log10(mag(o) / mag(vi[i]))) };
@@ -183,12 +186,13 @@
     updateOverlay();
   }
   const liveOn = () => A.hasRun && $('#live').checked;
-  // after a knob or value change: quick .ac now, the full run once things settle
-  function rerunSoon(delay) {
+  // after a knob or value change: quick .ac now, the full run once things settle.
+  // With Live off a knob still redraws the response (an .ac is cheap); the waveform and the clip
+  // marks wait for Run and show as out of date until then.
+  function rerunSoon(delay, knob) {
     docGen++;
-    if (!liveOn()) return;
-    quickFreq();
-    clearTimeout(liveT); liveT = setTimeout(run, delay);
+    if (liveOn()) { quickFreq(); clearTimeout(liveT); liveT = setTimeout(run, delay); }
+    else if (knob && A.hasRun && A.freq) quickFreq();
   }
 
   // ---------------- "What does this knob do?" ----------------
@@ -317,6 +321,11 @@
     const lv = A.issues.filter((i) => i.parts && i.parts.includes(p.id)).map((i) => i.level);
     return ['part', A.sel.has(p.id) && 'sel', lv.includes('error') ? 'err' : lv.includes('warn') ? 'warn' : '', A.hover === p.id && 'hl'].filter(Boolean).join(' ');
   }
+  // where a part's name label goes: above / below (wide parts) or right / left (tall parts)
+  function labelPlace(p, bx = partBox(p)) {
+    const horiz = bx[2] - bx[0] >= bx[3] - bx[1];
+    return horiz ? (p.labelFlip ? 'bottom' : 'top') : (p.labelFlip ? 'left' : 'right');
+  }
   function partSvg(p, ghost) {
     const d = W.PARTS[p.type];
     const t = `translate(${p.x} ${p.y}) rotate(${(p.rot || 0) * 90}) scale(${p.flip ? -1 : 1} 1)`;
@@ -327,7 +336,7 @@
     // label, kept upright
     if (!d.noName || d.text(p)) {
       const bx = partBox(p);
-      const horiz = bx[2] - bx[0] >= bx[3] - bx[1];
+      const side = labelPlace(p, bx), horiz = side === 'top' || side === 'bottom';
       const txt = [d.noName ? '' : p.name, d.text(p), p.props.knobName ? `“${p.props.knobName}”` : ''].filter(Boolean).join(' ');
       if (txt) {
         let x, y, anchor;
@@ -421,9 +430,13 @@
         const c = A.clipRep.byId[p.id];
         if (!c) continue;
         const k = clipKind(c), b = partBox(p);
-        const x0 = b[0] - 4, y0 = b[1] - 4, x1 = b[2] + 4, y1 = b[3] + 4;
-        s += `<g class="clipmark ${k}" data-clip="${W.esc(p.id)}"><rect class="cm-box" x="${x0}" y="${y0}" width="${x1 - x0}" height="${y1 - y0}" rx="4"/>` +
-          `<circle class="cm-badge" cx="${x1}" cy="${y0}" r="5"/><text class="cm-sym" x="${x1}" y="${y0 + 2.3}" text-anchor="middle">${CLIP_LOOK[k].sym}</text></g>`;
+        // a 2-unit margin stays inside the gap the name label keeps from the part (labels sit 4 away),
+        // and the badge goes on a corner away from the label so neither covers the other
+        const x0 = b[0] - 2, y0 = b[1] - 2, x1 = b[2] + 2, y1 = b[3] + 2;
+        const side = labelPlace(p, b);
+        const bx = side === 'right' ? x0 : x1, by = side === 'top' ? y1 : y0;
+        s += `<g class="clipmark ${k}" data-clip="${W.esc(p.id)}"><rect class="cm-box" x="${x0}" y="${y0}" width="${x1 - x0}" height="${y1 - y0}" rx="3"/>` +
+          `<circle class="cm-badge" cx="${bx}" cy="${by}" r="5"/><text class="cm-sym" x="${bx}" y="${by + 2.3}" text-anchor="middle">${CLIP_LOOK[k].sym}</text></g>`;
       }
     }
     const layer = $('#l-clip');
@@ -438,7 +451,8 @@
     btn.setAttribute('aria-pressed', A.showClip ? 'true' : 'false');
     btn.disabled = !r;
     const txt = $('#clip-sum');
-    if (!r) { bar.dataset.state = ''; txt.textContent = A.hasRun ? '' : 'Run to see where it clips.'; txt.title = ''; return; }
+    if (!r) { bar.dataset.state = ''; txt.textContent = A.hasRun ? '' : 'Run to see where it clips.'; txt.title = ''; txt.disabled = true; setClipOpen(false); announceClip(''); return; }
+    txt.disabled = false;
     const f = r.firstFault;
     // "IC2 clips first, at 3.1 ms (…)": the time is into the waveform shown below
     let sum = r.summary;
@@ -451,8 +465,27 @@
     if (near.length && !/closest to its limits/.test(sum)) sum += ` Close to ${near.length > 1 ? 'their' : 'its'} limits: ${near.map((c) => c.name).join(', ')}.`;
     const full = sum + (A.clipStale ? (liveOn() ? ' (from before your last change; updating…)' : ' (from before your last change: press Run to update)') : '');
     txt.textContent = full;
-    txt.title = full;
+    txt.title = full + (bar.classList.contains('open') ? '' : ' (click to read it all)');
+    // screen readers hear the summary once per new result, not on every knob step
+    if (!A.clipStale) announceClip(full);
   }
+  // the summary is one line; clicking it (or Enter) shows the whole text over the graph
+  function setClipOpen(open) {
+    const bar = $('#clip-bar'), txt = $('#clip-sum');
+    bar.classList.toggle('open', open);
+    txt.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (txt.title) txt.title = txt.textContent + (open ? '' : ' (click to read it all)');
+  }
+  let clipSaid = '', clipSayT = 0;
+  function announceClip(t) {
+    clearTimeout(clipSayT);
+    if (!t) { clipSaid = ''; return; }
+    if (t === clipSaid) return;
+    clipSayT = setTimeout(() => { clipSaid = t; $('#clip-live').textContent = t; }, 600);
+  }
+  $('#clip-sum').addEventListener('click', () => setClipOpen(!$('#clip-bar').classList.contains('open')));
+  document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#clip-bar')) setClipOpen(false); });
+  $('#clip-sum').addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#clip-bar').classList.contains('open')) { e.stopPropagation(); setClipOpen(false); } });
   // the time the first part clips, marked on the waveform
   function clipMarker() {
     const r = A.clipRep;
@@ -1084,8 +1117,8 @@
     if (W.audioCircuitChanged) W.audioCircuitChanged();
     render();
     try { localStorage.setItem(STORE, JSON.stringify(A.doc)); } catch {}
-    rerunSoon(300);
-    if (liveOn()) drawPlots(); // shows the waveform as "updating"
+    rerunSoon(300, true);
+    drawPlots(); // shows the waveform as out of date ("updating…" with Live on)
   }
   const field = (label, input) => `<label class="field"><span>${W.esc(label)}</span>${input}</label>`;
   function bindProps(p) {
@@ -1136,9 +1169,11 @@
     if ($('#plots').hidden) return;
     W.drawFreq($('#freq'), A.freq, A.snapsF, freqOpts(), A.freqHover);
     W.drawWave($('#wave'), A.wave, A.snapsW, waveOpts());
-    // while a knob moves the response is already new; the waveform catches up when the full run is done
-    const waiting = A.stale && liveOn() && !!A.wave;
-    $('#wave').classList.toggle('stale', waiting);
+    // while a knob moves the response is already new; the waveform catches up when the full run is
+    // done (Live on) or the next Run (Live off). Anything older than the drawing is faded.
+    const waveOld = A.stale && !!A.wave, waiting = waveOld && liveOn();
+    $('#wave').classList.toggle('stale', waveOld);
+    $('#freq').classList.toggle('stale', !!A.freq && A.freqGen !== docGen);
     const fr = $('#freq-read'), wr = $('#wave-read');
     if (A.freq) {
       let mi = 0; A.freq.db.forEach((d, i) => { if (d > A.freq.db[mi]) mi = i; });
@@ -1148,7 +1183,7 @@
     if (A.wave) {
       const pp = (a) => Math.max(...a) - Math.min(...a);
       const o = pp(A.wave.out), i = pp(A.wave.inp);
-      wr.textContent = waiting ? 'updating…' : `${W.formatValue(A.wave.f0, 'Hz')} note · out ${W.formatVolts(o)} p-p · ${(20 * Math.log10(o / Math.max(i, 1e-9))).toFixed(1)} dB vs input`;
+      wr.textContent = waiting ? 'updating…' : waveOld ? 'from before your last change: press Run' : `${W.formatValue(A.wave.f0, 'Hz')} note · out ${W.formatVolts(o)} p-p · ${(20 * Math.log10(o / Math.max(i, 1e-9))).toFixed(1)} dB vs input`;
     } else wr.textContent = '';
   }
   W.drawPlots = drawPlots;

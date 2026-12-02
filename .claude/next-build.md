@@ -1,8 +1,6 @@
 # Next /build: pedal sound quality and loading
 
-Status: **queued, not started.** The user will add more items before running it. To run it, start
-a Claude Code session on this repo and type: `/build the work in .claude/next-build.md`.
-Remove or tick items here as they are done.
+Status: **built 2026-12-02** (see "Outcome" at the end and CLAUDE.md "Sound-quality round (12)").
 
 ## What the user asked for (their words, lightly tidied)
 
@@ -86,3 +84,23 @@ starter settings is optional, since a user's own design changes with every edit 
 - `node tests/run-all.js` passes, with new tests for anything that broke unnoticed (for example a
   check that pedals at minimum settings stay clean where they should).
 - Changes committed on the working branch; merged to main only when the user says so.
+
+## Outcome (2026-12-02)
+
+1. DONE: no bypassed loop while loading; silent wait with a progress bar and time estimate, then the
+   pedal plays; previous pedal sound kept during knob renders; shorter seamless loops.
+2. DONE (partly): background pre-render of neighbouring knob settings + 5% knob-step cache, so a
+   one-notch turn is often instant. Shipped pre-rendered audio: not done (optional; user designs
+   can't use it). Instant preview from the live model: measured and rejected (slower than a render).
+3. DONE: octave Level pot was wired backwards ("both down" was really full level); new Blend knob;
+   all-down is silent, Blend down is clean.
+4. DONE: phaser JFETs linearised (worst THD 4.3% -> 0.8%), LFO thump 60 -> 5 mV, Speed knob fixed.
+5. DONE (partly): diode tolerance (even harmonics), guitar pickup impedance on the input, uneven
+   clipping in the op-amp distortion, metal fizz filtered, designed cab less dark, own cab IRs.
+   Listening still needed.
+6. CHECKED: the two-transistor fuzz measures as a working classic fuzz; it sounds different now
+   because of the pickup impedance on the input. Circuit unchanged. Listening still needed.
+7. DONE: every starter measured at min/default/max; six backwards knobs + metal Tone fixed; new test.
+8. DONE: "Show where it clips" marks after Run.
+9. DONE: load your own cabinet IR (.wav) in Hear it, pedal view, Compare, live play.
+10. DONE: instant response redraw on knob moves + 0/50/100% knob overlay (also in the pedal view).

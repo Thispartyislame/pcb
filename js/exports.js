@@ -173,13 +173,37 @@
   };
 
   // ---------------- KiCad netlist (S-expression, version E) ----------------
+  // KiCad references: the kind of part is read from the letters (R1, C3, VR2, IC1...), so a drawn
+  // name that isn't a plain reference ("Clip D1", "Guitar in") gets the next free one of the right
+  // kind. The drawn names are kept in "Wamplame name" fields (half B of a dual op-amp or tube:
+  // "Wamplame name B"); KiCad copies fields onto the footprints and the board import restores them.
+  const REF_KIND = {
+    R: ['R', /^R\d+$/i], C: ['C', /^C\d+$/i], CP: ['C', /^C\d+$/i], L: ['L', /^L\d+$/i], R_Potentiometer: ['VR', /^(VR|RV|POT)\d+$/i],
+    D: ['D', /^D\d+$/i], LED: ['D', /^(D|LED)\d+$/i], Q: ['Q', /^Q\d+$/i], Crystal: ['Y', /^Y\d+$/i], SW_SPDT: ['SW', /^SW\d+$/i],
+    SW_SPST: ['SW', /^SW\d+$/i], Conn_01x02: ['J', /^J\d+$/i], Opto: ['OC', /^OC\d+$/i], Transformer: ['T', /^T\d+$/i], Tube: ['V', /^V\d+$/i],
+  };
+  W.kicadRefs = function (comps) {
+    const kindOf = (c) => REF_KIND[c.part] || ['IC', /^(IC|U)\d+$/i];
+    const taken = new Set(), out = new Map();
+    for (const c of comps) if (c.ref === 'J_PWR' || (kindOf(c)[1].test(c.ref) && !taken.has(c.ref.toUpperCase()))) { taken.add(c.ref.toUpperCase()); out.set(c, c.ref); }
+    for (const c of comps) {
+      if (out.has(c)) continue;
+      const pre = kindOf(c)[0];
+      let k = 1; while (taken.has(pre + k)) k++;
+      taken.add(pre + k); out.set(c, pre + k);
+    }
+    return out;
+  };
   W.kicadNetlist = function (doc) {
-    const comps = W.packages(doc);
+    const comps0 = W.packages(doc);
+    const refs = W.kicadRefs(comps0);
+    const comps = comps0.map((c) => ({ ...c, ref: refs.get(c), names: c.from }));
     const q = (s) => '"' + String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
     const uuid = (i) => { const h = (n) => n.toString(16).padStart(8, '0'); return `${h(0x5a5a0000 + i)}-0000-4000-8000-${h(i)}0000`; };
     let s = `(export (version "E")\n  (design (source ${q((doc.name || 'circuit') + '.wamp.json')}) (date ${q(new Date().toISOString().slice(0, 19).replace('T', ' '))}) (tool "Wamplame")\n    (sheet (number "1") (name "/") (tstamps "/")))\n  (components\n`;
     comps.forEach((c, i) => {
-      s += `    (comp (ref ${q(c.ref)}) (value ${q(c.value)}) (footprint ${q(c.footprint)})\n      (description ${q(c.desc)})\n      (libsource (lib "Device") (part ${q(c.part)}) (description ${q(c.desc)}))\n      (sheetpath (names "/") (tstamps "/")) (tstamps ${q(uuid(i + 1))}))\n`;
+      const fields = c.names.map((n, j) => `(field (name ${q('Wamplame name' + (j ? ' B' : ''))}) ${q(n)})`);
+      s += `    (comp (ref ${q(c.ref)}) (value ${q(c.value)}) (footprint ${q(c.footprint)})\n      (description ${q(c.desc)})\n${fields.length ? `      (fields ${fields.join(' ')})\n` : ''}      (libsource (lib "Device") (part ${q(c.part)}) (description ${q(c.desc)}))\n      (sheetpath (names "/") (tstamps "/")) (tstamps ${q(uuid(i + 1))}))\n`;
     });
     s += '  )\n  (nets\n';
     const nets = new Map();
@@ -211,6 +235,9 @@
     const nm = (p, pin) => b.conn.pinNet.get(p.id + ':' + pin).name;
     const marks = doc.parts.filter((p) => MARKED.has(p.type)).map((p) =>
       '* wamplame:part ' + JSON.stringify({ t: p.type, n: sname(p.name), pins: Object.fromEntries(W.PARTS[p.type].pins.map((q) => [q.n, nm(p, q.n)])), props: p.props }));
+    // SPICE names can't hold spaces or punctuation: keep the drawn names so an import restores them
+    const renamed = Object.fromEntries(doc.parts.filter((p) => !['ground', 'rail', 'tag'].includes(p.type) && sname(p.name) !== p.name).map((p) => [sname(p.name), p.name]));
+    if (Object.keys(renamed).length) marks.push('* wamplame:names ' + JSON.stringify(renamed));
     s = s.replace(/^(\.options)/m, (marks.length ? marks.join('\n') + '\n' : '') + '$1');
     s = s.replace(/^\* Wamplame circuit: (.*)$/m, `* $1\n* Exported from Wamplame. Opens in LTspice (File > Open, choose this .cir file) or ngspice.\n* Switch the analysis below to ".ac dec 40 10 20k" to see the frequency response.`);
     return { text: s };
@@ -242,6 +269,8 @@
   };
   const short = (v) => W.formatValue(v).replace('µ', 'u');
 
+  // a plain voltage source in someone else's netlist has no pickup in front of it
+  const IDEAL_SOURCE = 'Buffer or active guitar (ideal)';
   W.importSpice = function (text) {
     const warnings = [];
     const lines = [];
@@ -274,20 +303,31 @@
       const sc = l.match(/^\s*\.subckt\s+(\S+)/i);
       if (sc) subckts.add(sc[1].toLowerCase());
     }
-    const known = (kind, name, fallback) => {
+    // elem: the element's own name (e.g. "DD1"): our exports name a diode's model
+    // M_diode_<model>_<part name> (each diode carries its own tolerance), so that suffix is removed
+    // and the rest matched exactly, before any looser matching for files from elsewhere
+    const known = (kind, name, fallback, elem) => {
       const keys = Object.keys(W.MODELS[kind]);
-      const n = String(name || '').toLowerCase();
-      // exact full name, then our own exported model names (M_diode_LED__green__D1 holds the whole key
+      let n = String(name || '').toLowerCase();
+      const san = (k) => k.toLowerCase().replace(/[^a-z0-9_]/g, '_');
+      if (elem && n.startsWith('m_' + kind + '_')) {
+        const suf = '_' + san(elem.slice(1));
+        const base = n.endsWith(suf) ? n.slice(0, -suf.length) : n;
+        const own = keys.find((k) => 'm_' + kind + '_' + san(k) === base);
+        if (own) return own;
+      }
+      // exact full name, then our own exported model names (M_diode_LED__green_ holds the whole key
       // with punctuation as '_'), then the bare part number; longest key first, so "LED (green)" is not
       // taken for "LED (red)" just because both start with "led"
       const bare = (k) => k.toLowerCase().replace(/ \(.*\)/, '');
-      const san = (k) => k.toLowerCase().replace(/[^a-z0-9_]/g, '_');
       const byLen = keys.slice().sort((a, b) => b.length - a.length);
       const hit = keys.find((k) => k.toLowerCase() === n) || keys.find((k) => bare(k) === n)
         || byLen.find((k) => n.includes(san(k))) || byLen.find((k) => n.includes(bare(k)));
       if (!hit) warnings.push(`Model "${name}" isn't in Wamplame's library, so ${fallback} is used instead.`);
       return hit || fallback;
     };
+    let names = {};
+    for (const l of lines) { const m = l.match(/^\*\s*wamplame:names\s+(\{.*\})\s*$/); if (m) try { names = JSON.parse(m[1]); } catch {} }
     const items = items0; // {type, name, nodes:{pin:net}, props}
     const supplies = {};
     let inSub = false;
@@ -306,20 +346,20 @@
           items.push({ type: 'resistor', name, nodes: { 1: f[1], 2: f[2] }, props: { value: short(W.parseSpiceValue(f[3])) } }); break;
         case 'C': items.push({ type: 'capacitor', name, nodes: { 1: f[1], 2: f[2] }, props: { value: short(W.parseSpiceValue(f[3])) } }); break;
         case 'L': items.push({ type: 'inductor', name, nodes: { 1: f[1], 2: f[2] }, props: { value: short(W.parseSpiceValue(f[3])) } }); break;
-        case 'D': items.push({ type: 'diode', name, nodes: { a: f[1], k: f[2] }, props: { model: known('diode', f[3], '1N4148') } }); break;
+        case 'D': items.push({ type: 'diode', name, nodes: { a: f[1], k: f[2] }, props: { model: known('diode', f[3], '1N4148', f[0]) } }); break;
         case 'Q': {
           const mi = f.length > 5 && !/=/.test(f[5]) && models[(f[5] || '').toLowerCase()] ? 5 : 4;
           const pnp = models[(f[mi] || '').toLowerCase()] === 'pnp';
-          items.push({ type: pnp ? 'pnp' : 'npn', name, nodes: { c: f[1], b: f[2], e: f[3] }, props: { model: known(pnp ? 'pnp' : 'npn', f[mi], pnp ? '2N3906' : '2N3904') } });
+          items.push({ type: pnp ? 'pnp' : 'npn', name, nodes: { c: f[1], b: f[2], e: f[3] }, props: { model: known(pnp ? 'pnp' : 'npn', f[mi], pnp ? '2N3906' : '2N3904', f[0]) } });
           break;
         }
         case 'J':
           if (models[(f[4] || '').toLowerCase()] === 'pjf') warnings.push(`${name} is a P-channel JFET, which Wamplame doesn't have yet; it was drawn as an N-channel JFET.`);
-          items.push({ type: 'njf', name, nodes: { d: f[1], g: f[2], s: f[3] }, props: { model: known('njf', f[4], 'J201') } });
+          items.push({ type: 'njf', name, nodes: { d: f[1], g: f[2], s: f[3] }, props: { model: known('njf', f[4], 'J201', f[0]) } });
           break;
         case 'M':
           if (models[(f[5] || '').toLowerCase()] === 'pmos') warnings.push(`${name} is a P-channel MOSFET, which Wamplame doesn't have yet; it was drawn as an N-channel MOSFET.`);
-          items.push({ type: 'nmos', name, nodes: { d: f[1], g: f[2], s: f[3] }, props: { model: known('nmos', f[5], 'BS170') } });
+          items.push({ type: 'nmos', name, nodes: { d: f[1], g: f[2], s: f[3] }, props: { model: known('nmos', f[5], 'BS170', f[0]) } });
           break;
         case 'V': {
           if (/^VS_/i.test(f[0])) break; // current sense (older exports)
@@ -327,7 +367,7 @@
           const isSig = /\b(ac|sine?|pwl|pulse)\b/i.test(vals);
           if (isSig && gndNeg) {
             const sin = vals.match(/sine?\s*\(\s*\S+\s+(\S+)\s+(\S+)/i);
-            items.push({ type: 'input', name: ours ? name : 'J_' + name, nodes: { o: f[1] }, props: sin ? { level: short(W.parseSpiceValue(sin[1])), freq: short(W.parseSpiceValue(sin[2])) } : {} });
+            items.push({ type: 'input', name: ours ? name : 'J_' + name, nodes: { o: f[1] }, props: { ...(sin ? { level: short(W.parseSpiceValue(sin[1])), freq: short(W.parseSpiceValue(sin[2])) } : {}), source: IDEAL_SOURCE } });
           } else if (gndNeg) {
             const v = W.parseSpiceValue((vals.match(/(?:dc\s+)?([+-]?[\d.]+\w*)/i) || [])[1]);
             if (isFinite(v) && v !== 0) supplies[f[1]] = v;
@@ -361,6 +401,7 @@
     else warnings.push('No node called "out" was found, so no output jack was added.');
 
     if (!items.length) throw new Error('no parts were found in it');
+    for (const it of items) if (Object.prototype.hasOwnProperty.call(names, it.name) && typeof names[it.name] === 'string') it.name = names[it.name];
     return { doc: W.itemsToDoc(items, supplies), warnings };
   };
 

@@ -117,9 +117,9 @@
         </g>
       </svg>
       <div id="tip" class="tip" hidden></div>
-      <div id="clip-legend" class="clip-legend" hidden aria-label="Clipping marks">
-        <span class="clip-tag ok">✓ OK</span><span class="clip-tag near">! Near limit</span><span class="clip-tag clip">✕ Clipping</span><span class="clip-tag design">~ By design</span>
-      </div>
+      <ul id="clip-legend" class="clip-legend" hidden aria-label="What the clipping marks mean">
+        <li class="clip-tag ok">✓ OK</li><li class="clip-tag near">! Near limit</li><li class="clip-tag clip">✕ Clipping</li><li class="clip-tag design">~ By design</li>
+      </ul>
       <div class="zoom">
         <button data-cmd="zoomOut" title="Zoom out">−</button>
         <span id="zoom-pct">100%</span>
@@ -143,7 +143,7 @@
           <span class="btn-pair"><button data-cmd="snapFreq">Snapshot</button><button data-cmd="clearFreq">Clear</button></span>
           </span>
         </div>
-        <div class="cv"><canvas id="freq" title="Click to enlarge"></canvas></div>
+        <div class="cv"><canvas id="freq"></canvas></div>
       </div>
       <div class="plot plot-wave">
         <div class="plot-head">
@@ -157,9 +157,10 @@
         </div>
         <div class="clip-bar" id="clip-bar">
           <button id="clip-toggle" class="clip-chip" data-cmd="toggleClip" aria-pressed="true">Show where it clips</button>
-          <span id="clip-sum" class="clip-sum" role="status"></span>
+          <button id="clip-sum" class="clip-sum" aria-expanded="false"></button>
+          <span id="clip-live" class="sr-only" role="status" aria-live="polite"></span>
         </div>
-        <div class="cv"><canvas id="wave" title="Click to enlarge"></canvas></div>
+        <div class="cv"><canvas id="wave"></canvas></div>
       </div>
     </section>
     </div>

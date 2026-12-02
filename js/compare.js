@@ -192,7 +192,7 @@
           <div id="cmp-file-row" class="au-file" hidden><button id="cmp-file-btn">Choose audio file</button><span id="cmp-file-name" class="muted small"></span></div>
           <label class="field"><span>Guitar level</span><select id="cmp-level"><option value="0.1">Soft (100 mV)</option><option value="0.3" selected>Humbucker (300 mV)</option><option value="1">Hot (1 V)</option></select></label>
           <label class="field"><span>Amp</span><select id="cmp-amp"><option value="direct">No amp</option>${Object.entries(amps).map(([k, a]) => `<option value="${k}">${a.name}</option>`).join('')}<option value="nam">Amp model loaded in Hear it (.nam)</option></select></label>
-          ${W.cabControl ? W.cabControl.html('cmp') : ''}
+          ${W.cab ? cabHtml() : ''}
           <label class="field"><span>Quality</span><select id="cmp-q"><option value="fast">Fast (24 kHz)</option><option value="best">Best (48 kHz)</option></select></label>
           <label class="chk"><input type="checkbox" id="cmp-match" checked> Match loudness (fairer comparison)</label>
           <div class="row-btns" style="margin-top:8px"><button id="cmp-render" class="go">Render all</button><button id="cmp-cancel" hidden>Cancel</button></div>
@@ -213,7 +213,7 @@
           <div class="cmp-panel" data-panel="harmonics"><div class="cmp-transport"><label class="chk">Test note <select id="cmp-hf"><option value="110">110 Hz (A2)</option><option value="220" selected>220 Hz (A3)</option><option value="440">440 Hz (A4)</option></select></label>
               <label class="chk">Level <select id="cmp-hl"><option value="0.1">100 mV</option><option value="0.3" selected>300 mV</option><option value="1">1 V</option></select></label><button id="cmp-harm" class="go">Measure harmonics</button></div>
             <canvas id="cmp-hc" class="cmp-canvas"></canvas><p class="note">A pure note through each pedal alone (no amp). Each bar is a harmonic relative to the note itself. Strong 2nd/4th harmonics sound warmer; strong 3rd/5th sound harder and more fuzzy. THD = total harmonic distortion.</p></div>
-          <div class="cmp-panel" data-panel="response"><canvas id="cmp-fr" class="cmp-canvas"></canvas><p class="note">Small-signal gain from the guitar input to the output of each circuit (no amp).</p></div>
+          <div class="cmp-panel" data-panel="response"><canvas id="cmp-fr" class="cmp-canvas"></canvas><p class="note">Small-signal gain from the guitar's own signal (so its pickup's loading counts) to the output of each circuit (no amp).</p></div>
         </main>
       </div>
       <input type="file" id="cmp-file-doc" accept=".json,.wamp" hidden><input type="file" id="cmp-file-kicad" accept=".kicad_sch,.kicad_pcb" hidden><input type="file" id="cmp-file-audio" accept="audio/*" hidden>`;
@@ -253,10 +253,11 @@
     $('#cmp-vol').addEventListener('input', () => setGains());
     $('#cmp-match').addEventListener('change', () => { if (C.playing) { stop(); play(); } draw(); });
     $('#cmp-harm').addEventListener('click', measureHarmonics);
-    if (W.cabControl) W.cabControl.bind('cmp', msg);
+    if (W.cab) bindCab();
     // a different cabinet changes every result after the circuit: run the amp again (circuits are kept)
     if (W.cab) W.cab.onChange(() => {
-      if (!C.slots.some((s) => s.res)) return;
+      if (!C.slots.some((s) => s.res) || noAmp()) return; // "No amp" has no cabinet in it
+
       if (C.busy) { C.cabAgain = true; return; }
       if ($('#compare').hidden) { C.cabDirty = true; return; }
       msg('The cabinet changed: running the amp again…');
@@ -269,6 +270,40 @@
       if (e.key === ' ') { e.preventDefault(); C.playing ? stop() : play(); }
     });
     new ResizeObserver(() => { if (!$('#compare').hidden) draw(); }).observe(el);
+  }
+
+  // ---------------- speaker cabinet (W.cab: the same choice as Hear it and the pedal view) ----------------
+  // Only the "Load .wav" button opens the file dialog: a closed menu fires "change" on every arrow
+  // key, so landing on "Your IR file" just says to load one. "No amp" plays the circuit straight,
+  // with no cabinet, so the control is switched off with a note.
+  const noAmp = () => $('#cmp-amp').value === 'direct';
+  const cabHtml = () => `<div class="field au-cabsel"><span>Cabinet</span><div class="au-file"><select id="cmp-cabsel" aria-label="Speaker cabinet" aria-describedby="cmp-ir-name"><option value="builtin">Built-in (designed)</option><option value="file">Your IR file</option></select><button id="cmp-ir-btn">Load .wav</button></div>
+          <span id="cmp-ir-name" class="muted small"></span></div><input type="file" id="cmp-ir" accept=".wav,.wave,audio/wav,audio/x-wav,audio/*" hidden>`;
+  function bindCab() {
+    const sel = $('#cmp-cabsel'), btn = $('#cmp-ir-btn'), inp = $('#cmp-ir'), name = $('#cmp-ir-name');
+    const show = () => {
+      const c = W.cab.get(), off = noAmp();
+      sel.value = c.kind; sel.disabled = btn.disabled = off;
+      name.textContent = off ? 'Pick an amp to hear a cabinet.' :
+        c.file ? (c.kind === 'file' ? 'Using ' : 'Loaded: ') + c.file + (c.note ? ` (${c.note})` : '') + (c.saved ? '' : ' (too big to remember for next time)') : '';
+    };
+    sel.addEventListener('change', () => {
+      if (sel.value === 'file' && !W.cab.hasFile()) { sel.value = 'builtin'; msg('No cabinet file loaded yet: press Load .wav to choose one.'); return; }
+      W.cab.use(sel.value);
+    });
+    btn.addEventListener('click', () => inp.click());
+    inp.addEventListener('change', async (e) => {
+      const f = e.target.files[0]; if (!f) return;
+      e.target.value = '';
+      try {
+        msg('Reading ' + f.name + '…');
+        const c = await W.cab.loadFile(f); // and starts using it
+        msg(`Cabinet "${c.name}" loaded (${Math.round(c.seconds * 1000)} ms${c.note ? ', ' + c.note : ''}). It is used everywhere the cabinet is: Hear it, the pedal view, Compare and live play.`);
+      } catch (err) { msg("That cabinet file couldn't be used: " + err.message, true); }
+    });
+    W.cab.onChange(show);
+    $('#cmp-amp').addEventListener('change', show);
+    show();
   }
 
   function msg(t, bad) { const m = $('#cmp-msg'); m.textContent = t; m.classList.toggle('bad', !!bad); }
@@ -321,7 +356,7 @@
     stop();
     C.busy = true; C.cancel = false; $('#cmp-render').disabled = true; $('#cmp-cancel').hidden = false; $('#cmp-prog').hidden = false;
     const srcKey = [$('#cmp-src').value, C.fileName || '', $('#cmp-level').value, $('#cmp-q').value].join('|');
-    const ampKey = [$('#cmp-amp').value, W.audioState && W.audioState.nam ? W.audioState.nam.name : '', W.cab ? W.cab.key() : ''].join('|');
+    const ampKey = [$('#cmp-amp').value, W.audioState && W.audioState.nam ? W.audioState.nam.name : '', W.cab && !noAmp() ? W.cab.key() : ''].join('|');
     try {
       const x = await input();
       C.input = x;
@@ -355,7 +390,7 @@
     const { result } = await W.sim.run(ac.netlist);
     if (!result) return null;
     const vec = (n) => { const d = result.data.find((x) => x.name.toLowerCase() === n.toLowerCase()); return d ? Array.from(d.values) : null; };
-    const f = vec('frequency').map((v) => (typeof v === 'object' ? v.real : v)), vo = vec(`v(${ac.ctx.outputNet})`), vi = vec(`v(${ac.ctx.inputNet})`);
+    const f = vec('frequency').map((v) => (typeof v === 'object' ? v.real : v)), vo = vec(`v(${ac.ctx.outputNet})`), vi = (ac.srcNode && vec(`v(${ac.srcNode})`)) || vec(`v(${ac.ctx.inputNet})`); // from the guitar's own signal (pickup loading counts)
     return { f, db: vo.map((o, i) => 20 * Math.log10(Math.max(1e-12, Math.hypot(o.real, o.img)) / Math.max(1e-12, Math.hypot(vi[i].real, vi[i].img)))) };
   }
   async function measureHarmonics() {

@@ -103,6 +103,8 @@ const CASES = [
             if (Math.abs(A[n].mean - Z[n].mean) > 0.05) { kr.alive = `DC on ${n} moves ${A[n].mean.toFixed(2)} -> ${Z[n].mean.toFixed(2)} V`; break; }
           }
         }
+        // tone knobs: turning up must make it brighter (treble against bass: 6 kHz minus 300 Hz)
+        if (/tone|treble/i.test(k)) { const A = await ac(setKnobs(s.doc(), { [k]: 0 })), Z = await ac(setKnobs(s.doc(), { [k]: 1 })); if (A && Z) kr.tilt = { lo: A[4] - A[1], hi: Z[4] - Z[1], hf0: A[4], hf1: Z[4] }; }
         row.knobs.push(kr);
       }
       rows.push(row);
@@ -148,6 +150,7 @@ const CASES = [
       }
       if (k.lfo && /rate|speed/i.test(k.knob) && !(k.lfo.hz1 > k.lfo.hz0 * 1.5 && k.lfo.swing0 > 0.05 && k.lfo.swing1 > 0.05)) fail(`${r.name}: turning ${k.knob} up should make the LFO run faster at every setting (${k.lfo.hz0.toFixed(2)} Hz -> ${k.lfo.hz1.toFixed(2)} Hz, swing ${k.lfo.swing0.toFixed(2)} -> ${k.lfo.swing1.toFixed(2)} V)`);
       if (k.lfo && /depth/i.test(k.knob) && !(k.lfo.swing1 > k.lfo.swing0 * 2)) fail(`${r.name}: turning ${k.knob} up should make the sweep wider (swing ${k.lfo.swing0.toFixed(2)} -> ${k.lfo.swing1.toFixed(2)} V)`);
+      if (/tone|treble/i.test(k.knob) && !(k.tilt && k.tilt.hi > k.tilt.lo + 3)) fail(`${r.name}: turning ${k.knob} up should make it brighter (6 kHz against 300 Hz: ${k.tilt ? `${k.tilt.lo.toFixed(1)} dB at 0%, ${k.tilt.hi.toFixed(1)} dB at 100%` : 'no response'}): is the pot wired backwards?`);
       if (/^(gain|drive|dist|fuzz)$/i.test(k.knob) && k.hi < k.lo - 1 && k.thdHi < k.thdLo) fail(`${r.name}: turning ${k.knob} up gives less gain and less distortion: wired backwards?`);
     }
   }

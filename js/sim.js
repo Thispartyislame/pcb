@@ -22,16 +22,26 @@
     // gear integration method and a tiny capacitance on every node. Measured: these get through runs
     // that fail as they are, and match normal runs within 0.2% on most starters where both work.
     run(netlist) {
-      // the engine prints its messages with console.error while it runs; hold them back so a failed
-      // first try that a retry fixes leaves no error in the console
+      // The engine prints each of its messages with console.error(text) right after adding it to its
+      // info log. During a try, only those engine messages are held back (so a failed first try that
+      // a retry fixes leaves no error in the console); anything else logged meanwhile passes through.
+      // If every retry also fails, the FIRST try's errors and messages are reported (the original
+      // "timestep too small", not whatever a retry with other options said).
       const once = async (net) => {
         const logs = [], ce = console.error;
-        console.error = (...a) => logs.push(a);
+        const fromEngine = (a) => {
+          if (a.length !== 1 || typeof a[0] !== 'string') return false;
+          let info = '';
+          try { info = sim.getInfo() || ''; } catch { return false; }
+          const tail = info.slice(-(a[0].length + 8));
+          return tail.includes(a[0]);
+        };
+        console.error = function (...a) { if (fromEngine(a)) logs.push(a); else ce.apply(console, a); };
         try {
           sim.setNetList(net);
           let result = null;
           try { result = await sim.runSim(); } catch (e) { return { result: null, errors: [String(e && e.message || e)], logs }; }
-          const errors = sim.getError() || [];
+          const errors = (sim.getError() || []).slice();
           if (!result || !result.data || !result.data.length) result = null;
           return { result, errors, logs };
         } finally { console.error = ce; }
@@ -40,12 +50,12 @@
       const stuck = (r) => /timestep too small/i.test((r.errors || []).join(' '));
       const job = queue.then(async () => {
         await W.sim.start();
-        let r = await once(netlist);
+        const r = await once(netlist);
         if (stuck(r) && /^\.tran/im.test(netlist)) {
           const opt = (s, add) => (/^\.options/im.test(s) ? s.replace(/^\.options/im, '.options ' + add) : s.replace(/^(\.tran)/im, `.options ${add}\n$1`));
           for (const add of ['abstol=1e-10 vntol=1e-5', 'method=gear cshunt=1e-15', 'method=gear abstol=1e-10 vntol=1e-5 cshunt=1e-15']) {
             const r2 = await once(opt(netlist, add));
-            if (!stuck(r2)) return done(r2);
+            if (r2.result && !stuck(r2)) return done(r2); // a retry only counts when it ran through
           }
         }
         return done(r);

@@ -14,7 +14,10 @@
   //  - two vibration directions, a hair apart in pitch, so the tone shimmers as it decays
   //  - vibrato on long notes, a short pick scrape, and the pickup's comb filtering
   const gauss = () => (Math.random() + Math.random() + Math.random() - 1.5) / 0.75;
+  // notes starting at or after noteCut seconds are left out (makeClip's `until`, for seamless loops)
+  let noteCut = Infinity;
   function pluck(out, rate, t0, midi, dur, amp, o = {}) {
+    if (t0 >= noteCut) return;
     const cents = (o.detune ?? 4) * gauss(); // this string's tuning error
     const f = midiHz(midi) * Math.pow(2, cents / 1200);
     amp *= 0.85 + 0.3 * Math.random(); // players never hit two notes exactly the same
@@ -66,6 +69,11 @@
     for (let q = 0; q < total && start + q < out.length; q++) out[start + q] += amp * (mix[q] - (q >= pickD ? mix[q - pickD] : 0));
   }
   function strum(out, rate, t, notes, dur, amp, o = {}) {
+    if (t >= noteCut) return; // a strum is in or out as a whole, by where it is meant to start
+    const cut = noteCut; noteCut = Infinity;
+    try { strumNotes(out, rate, t, notes, dur, amp, o); } finally { noteCut = cut; }
+  }
+  function strumNotes(out, rate, t, notes, dur, amp, o) {
     const order = o.up ? notes.slice().reverse() : notes;
     t += 0.004 * gauss(); // nobody strums exactly on the grid
     const sp = (o.spread ?? 0.012) * (0.8 + 0.4 * Math.random());
@@ -142,10 +150,12 @@
     },
   ];
   W.CLIPS = CLIPS;
-  function makeClip(id) {
+  // opts.until: leave out notes that start at or after this many seconds (they still ring on)
+  function makeClip(id, opts = {}) {
     const c = CLIPS.find((x) => x.id === id);
     const out = new Float32Array(Math.ceil(c.secs * RATE));
-    c.make(out, RATE);
+    noteCut = opts.until ?? Infinity;
+    try { c.make(out, RATE); } finally { noteCut = Infinity; }
     // a magnetic pickup: resonant peak from its coil and cable, rolling off above it
     const D = W.dsp;
     D.filter(out, D.biquad('highpass', 75, 0.7, RATE));
@@ -153,6 +163,28 @@
     D.filter(out, D.biquad('lowpass', 5500, 0.6, RATE));
     D.filter(out, D.biquad('peaking', 220, 1, RATE, 1.5));
     return normalize(out);
+  }
+  // The clip's `loop` seconds as a seamless loop: only the notes played inside the loop, and whatever
+  // still rings past its end wraps round onto the start (as it would when the phrase repeats), so the
+  // loop has no cut-off notes and no click where it wraps.
+  function loopClip(id) {
+    const c = CLIPS.find((x) => x.id === id), n = Math.round(c.loop * RATE);
+    const full = makeClip(id, { until: c.loop - 0.02 }), o = new Float32Array(n);
+    for (let i = 0; i < full.length; i++) o[i % n] += full[i];
+    return normalize(o);
+  }
+  // a recording as a loop of n samples: the end crossfades into the start (30 ms) so it wraps smoothly
+  function loopRecording(f, n) {
+    const xf = Math.round(0.03 * RATE);
+    if (f.length < n + xf) {
+      // shorter than the loop: play it all, with short fades so the wrap doesn't click
+      const o = normalize(Float32Array.from(f)), m = Math.min(o.length >> 2, Math.round(0.01 * RATE));
+      for (let i = 0; i < m; i++) { const w = i / m; o[i] *= w; o[o.length - 1 - i] *= w; }
+      return o;
+    }
+    const o = Float32Array.from(f.subarray(0, n));
+    for (let i = 0; i < xf; i++) { const w = 0.5 - 0.5 * Math.cos((Math.PI * i) / xf); o[i] = f[i] * w + f[n + i] * (1 - w); }
+    return normalize(o);
   }
   function normalize(a) {
     let m = 0; for (const v of a) m = Math.max(m, Math.abs(v));
@@ -190,6 +222,7 @@
   function irHash(h) { let x = 2166136261 >>> 0; for (let i = 0; i < h.length; i += 7) { x ^= Math.round(h[i] * 1e6) & 0xffff; x = Math.imul(x, 16777619) >>> 0; } return (x >>> 0).toString(36) + h.length; }
   // first channel at 48 kHz -> trimmed, capped, faded and level-matched impulse response
   function prepareIR(d) {
+    for (let i = 0; i < d.length; i++) if (!Number.isFinite(d[i])) throw new Error('That file looks damaged: some of its samples are not valid numbers, so it could not be used safely.');
     let peak = 0, pk = 0;
     for (let i = 0; i < d.length; i++) { const a = Math.abs(d[i]); if (a > peak) { peak = a; pk = i; } }
     if (!(peak > 1e-5)) throw new Error('That file is silent, so there is no cabinet sound in it.');
@@ -204,9 +237,15 @@
     for (let i = 0; i < fade; i++) h[h.length - 1 - i] *= 0.5 - 0.5 * Math.cos((Math.PI * i) / fade);
     const ref = W.dsp.bandPower(W.dsp.designedCabIR(RATE), RATE), mine = W.dsp.bandPower(h, RATE);
     if (!(mine > 1e-14)) throw new Error('That file has almost no sound in the guitar range (150 Hz to 5 kHz), so it does not look like a speaker cabinet.');
-    const g = Math.sqrt(ref / mine);
+    let g = Math.sqrt(ref / mine), limited = false;
+    // Loudness is matched over the guitar range, but a file with lots of deep bass or a DC offset (a
+    // step rather than a click) can then be far louder outside it. Keep its worst-case peak gain (the
+    // sum of |h|, which also bounds the bass/DC gain) within 3x the designed cabinet's.
+    const l1 = (a) => { let s = 0; for (const v of a) s += Math.abs(v); return s; };
+    const cap = (3 * l1(W.dsp.designedCabIR(RATE))) / Math.max(1e-12, l1(h));
+    if (g > cap) { g = cap; limited = true; }
     for (let i = 0; i < h.length; i++) h[i] *= g;
-    return h;
+    return { h, limited };
   }
   function wavInfo(bytes) {
     // the sample rate and format from a WAV header, only to tell the user what was converted
@@ -255,8 +294,9 @@
       try { buf = await new OfflineAudioContext(1, 1, RATE).decodeAudioData(bytes.slice(0)); }
       catch { throw new Error(`"${file.name}" isn't an audio file this browser can read. Cabinet impulse responses are usually .wav files.`); }
       if (buf.duration > 10) throw new Error(`"${file.name}" is ${buf.duration.toFixed(0)} seconds long. A cabinet impulse response is a click-like recording, usually under a second: this looks like music or a long recording instead.`);
-      const h = prepareIR(buf.getChannelData(0));
+      const { h, limited } = prepareIR(buf.getChannelData(0));
       const parts = [];
+      if (limited) parts.push('turned down: it has a lot of very deep bass or a DC offset');
       if (info && info.rate && info.rate !== RATE) parts.push(`converted from ${info.rate / 1000} kHz`);
       if (buf.numberOfChannels > 1 || (info && info.ch > 1)) parts.push('first channel used');
       if (buf.duration > IR_MAX + 0.02 && h.length >= IR_MAX * RATE - 1) parts.push(`shortened to ${IR_MAX} s`);
@@ -278,6 +318,9 @@
 
   // ---------------- circuit rendering (chunked transient) ----------------
   // opts.allNodes: also return every node's waveform ({ out, nodes: { name: Float32Array } }, 48 kHz only)
+  // opts.chunk: seconds per ngspice run (default 0.05; shorter = shorter main-thread freezes)
+  // opts.targetMs: adapt the chunk length so each ngspice run takes about this long
+  // opts.pause: async function awaited between chunks instead of a plain yield (low-priority work)
   W.renderCircuit = async function (doc, volts, quality, onProgress, isCancelled, opts = {}) {
     doc = JSON.parse(JSON.stringify(doc)); // a snapshot: knob moves during the render must not mix settings
     const rate = opts.rate || (quality === 'best' ? 48000 : 24000);
@@ -285,7 +328,11 @@
     if (!pre.netlist) throw new Error((pre.issues.find((i) => i.level === 'error') || { text: 'Fix the problems in the list first.' }).text);
     if (!pre.ctx.inputNet || !pre.ctx.outputNet) throw new Error('Add a Guitar input and an Output so there is somewhere for the sound to go in and come out.');
     const x = await resample(volts, RATE, rate);
-    const n = x.length, CHK = Math.round(rate * 0.05), PRE = Math.round(rate * 0.001);
+    const n = x.length, PRE = Math.round(rate * 0.001);
+    // samples per ngspice run; with opts.targetMs it adapts so each run takes about that long
+    // (ngspice's cost per sample varies a lot with the signal: loud attacks need more time steps)
+    let CHK = Math.round(rate * (opts.chunk || 0.05));
+    const CHK_MIN = Math.max(PRE * 3, Math.round(rate * 0.003)), CHK_MAX = Math.round(rate * 0.05);
     const out = new Float32Array(n);
     const nodes = opts.allNodes ? {} : null;
     const D = delaySetup(doc, pre, n);
@@ -324,9 +371,10 @@
         if (ic.length) startIc = '.ic ' + ic.join(' ');
       }
     }
-    for (let s = 0; s < n; s += CHK) {
+    for (let s = 0, len = 0; s < n; s += len) {
       if (isCancelled()) throw new Error('cancelled');
-      const len = Math.min(CHK, n - s), st = s ? s - PRE : 0, ln = len + (s ? PRE : 0);
+      len = Math.min(CHK, n - s);
+      const st = s ? s - PRE : 0, ln = len + (s ? PRE : 0), tRun = performance.now();
       const pts = new Array(ln + 1);
       for (let i = 0; i <= ln; i++) pts[i] = (i / rate).toExponential(7) + ' ' + (x[st + i] || 0).toFixed(6);
       const inputPwl = pts.join(' ');
@@ -368,8 +416,10 @@
       lIc = {};
       for (const d of result.data) { const m = d.name.match(/^i\((l[^)]*)\)$/i); if (m) lIc[m[1].toLowerCase()] = d.values[kIc]; }
       if (D) D.commit(s, len);
+      if (opts.targetMs && s) { const ms = performance.now() - tRun; CHK = Math.round(Math.max(CHK_MIN, Math.min(CHK_MAX, CHK * Math.max(0.5, Math.min(1.5, opts.targetMs / Math.max(1, ms)))))); }
       onProgress((s + len) / n);
-      await yieldToBrowser(); // let the page repaint and handle clicks between chunks
+      // let the page repaint and handle clicks between chunks (opts.pause: background work waits longer)
+      await (opts.pause ? opts.pause() : yieldToBrowser());
     }
     if (nodes) return { out: await resample(out, rate, RATE), nodes };
     return resample(out, rate, RATE);
@@ -550,7 +600,7 @@
         ${Object.entries(BUILTIN_AMPS).map(([k, a]) => `<option value="${k}"${k === 'clean' ? ' selected' : ''}>${a.name}</option>`).join('')}<option value="direct">No amp (raw pedal output, sounds harsh)</option><option value="nam">Your amp model (.nam)</option></select></label>
       <div id="au-nam-row" class="au-file" hidden><button id="au-nam-btn">Load .nam file</button><span id="au-nam-name" class="muted small"></span></div>
       <div id="au-cab-row" hidden><label class="chk"><input type="checkbox" id="au-cab" checked> Add a speaker cabinet (turn off if your model already includes one)</label></div>
-      <div class="field au-cabsel"><span>Cabinet</span><div class="au-file"><select id="au-cabsel" aria-label="Speaker cabinet"><option value="builtin">Built-in (designed)</option><option value="file">Your IR file…</option></select><button id="au-ir-btn">Load .wav</button></div>
+      <div class="field au-cabsel"><span>Cabinet</span><div class="au-file"><select id="au-cabsel" aria-label="Speaker cabinet"><option value="builtin">Built-in (designed)</option><option value="file">Your IR file</option></select><button id="au-ir-btn">Load .wav</button></div>
         <span id="au-ir-name" class="muted small"></span></div>
       <input type="file" id="au-ir" accept=".wav,.wave,audio/wav,audio/x-wav,audio/*" hidden>
       <label class="chk au-room"><input type="checkbox" id="au-room" checked> Room sound (a little natural space)</label>
@@ -716,7 +766,7 @@
     showCab();
     W.cab.onChange(() => { showCab(); if (S.result) msg('The cabinet changed. Press Render to hear it.'); W.liveRebuildChain && W.liveRebuildChain(); });
     $('#au-cabsel').addEventListener('change', () => {
-      if ($('#au-cabsel').value === 'file' && !W.cab.hasFile()) { $('#au-cabsel').value = 'builtin'; $('#au-ir').click(); return; }
+      if ($('#au-cabsel').value === 'file' && !W.cab.hasFile()) { $('#au-cabsel').value = 'builtin'; msg('No cabinet file loaded yet: press Load .wav to choose one.'); return; }
       W.cab.use($('#au-cabsel').value);
     });
     $('#au-ir-btn').addEventListener('click', () => $('#au-ir').click());
@@ -741,5 +791,5 @@
     });
   }
   W.audioInit = init;
-  W.audioInternals = { makeClip, runAmp, runBuiltin, wav, decodeFile, resample, normalize, ac, BUILTIN_AMPS, RATE, convolver, curve, shaperNodes, S };
+  W.audioInternals = { makeClip, loopClip, loopRecording, runAmp, runBuiltin, wav, decodeFile, resample, normalize, ac, BUILTIN_AMPS, RATE, convolver, curve, shaperNodes, S };
 })();

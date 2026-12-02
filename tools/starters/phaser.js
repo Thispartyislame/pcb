@@ -31,8 +31,8 @@ module.exports = {
     ['resistor', 'R1', 130, 260, 1, { value: '1M' }],
     ['opamp', 'IC1', 210, 210, 0, { model: 'TL072' }],
     ...stages,
-    ['resistor', 'R20', 870, 60, 0, { value: '10k' }],
-    ['resistor', 'R21', 870, 170, 0, { value: '10k' }],
+    ['resistor', 'R20', 890, 60, 0, { value: '10k' }],
+    ['resistor', 'R21', 890, 170, 0, { value: '10k' }],
     // R22 half of R20/R21: dry + wet add up to about unity gain, not 2x
     ['resistor', 'R22', 960, 110, 0, { value: '4k7' }],
     ['opamp', 'IC6', 960, 180, 0, { model: 'TL072' }],
@@ -52,9 +52,9 @@ module.exports = {
     // between GATE and VREF). The divider returns to ground and +9 V, NOT to VREF: LFO current
     // into VREF wobbles it, and that wobble comes out as a thump at the LFO rate
     ['resistor', 'R13', 640, 460, 0, { value: '27k' }],
-    ['resistor', 'R14', 720, 520, 1, { value: '24k' }],
-    ['resistor', 'R17', 780, 420, 1, { value: '47k' }],
-    ['capacitor', 'C8', 840, 510, 1, { value: '100n' }],
+    ['resistor', 'R14', 920, 520, 1, { value: '24k' }],
+    ['resistor', 'R17', 920, 420, 1, { value: '47k' }],
+    ['capacitor', 'C8', 980, 520, 1, { value: '100n' }],
     ['resistor', 'R15', 1200, 100, 1, { value: '10k' }],
     ['resistor', 'R16', 1200, 180, 1, { value: '10k' }],
     ['capacitor', 'C6', 1250, 170, 1, { value: '47u', kind: 'Electrolytic (+ on left)' }],

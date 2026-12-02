@@ -55,7 +55,7 @@
     '[data-cmd="snapWave"]': 'Keep the current waveform (dashed) to compare against after a change.',
     '[data-cmd="clearWave"]': 'Remove saved waveforms.',
     '#wave-input': 'Show the guitar signal going in, to compare with what comes out.',
-    '#freq': 'Frequency response: how much each frequency is boosted or cut (small signals, before clipping). Click to enlarge; hover to read values.',
+    '#freq': 'Frequency response: how much each frequency is boosted or cut (small signals, before clipping), measured from the guitar\'s own signal, so the pickup set in the Guitar input\'s “Plugged into it” counts too. Click to enlarge; hover to read values.',
     '#wave': 'The test note at the output, in real volts. Clipping shows as flattened tops. Click to enlarge.',
     '#clip-toggle': 'Show where it clips: after Run, every op-amp, transistor, tube and diode is marked by how close it gets to its limits on the test note. Hover or click a part to read why.',
     '#clip-sum': 'Which part clips first on the test note, and when (the dashed line on the waveform).',

@@ -59,6 +59,24 @@
     return null;
   }
 
+  // A named supply net (+3V3, 5V...) that a part's output drives (a regulator's OUT) is not a supply
+  // to add: making it one would put an ideal source in parallel with that output. Such nets become
+  // plain named connections (the "pwr_" prefix removed when that name is free). Returns old -> new.
+  const DRIVES = { reg: ['out'] };
+  function drivenSupplies(items, supplies) {
+    const ren = new Map();
+    const used = new Set(items.flatMap((it) => Object.values(it.nodes)));
+    for (const it of items) for (const pin of DRIVES[it.type] || []) {
+      const n = it.nodes[pin];
+      if (n == null || supplies[n] == null || ren.has(n)) continue;
+      delete supplies[n];
+      const plain = n.replace(/^pwr_/, '');
+      ren.set(n, used.has(plain) ? n : plain);
+    }
+    for (const it of items) for (const k of Object.keys(it.nodes)) if (ren.has(it.nodes[k])) it.nodes[k] = ren.get(it.nodes[k]);
+    return ren;
+  }
+
   // Classify one symbol instance (or footprint) from its library name, reference, value and
   // pins. Returns {type, props, map: kicadPin -> wamplamePin} or {skip, why}.
   function classify(lib, ref, value, pins, unit) {
@@ -267,7 +285,9 @@
     if (jk.length) warnings.push(`Audio jacks became the guitar input and output: ${jk.map((j) => j.s.ref).join(', ')}. Check which is which.`);
     if (!items.length) throw new Error('no parts Wamplame knows were found in it');
     const lblNets = labels.map((l) => l.text);
-    return { items, supplies, kicad: { wires, labels, syms, netOf, U, lblNets }, warnings: [...new Set(warnings)] };
+    const ren = drivenSupplies(items, supplies);
+    const netOf2 = (x, y) => { const n = netOf(x, y); return ren.has(n) ? ren.get(n) : n; };
+    return { items, supplies, kicad: { wires, labels, syms, netOf: netOf2, U, lblNets }, warnings: [...new Set(warnings)] };
   };
 
   // Try to keep KiCad's drawing: parts at their positions in the orientation that best fits
@@ -357,14 +377,14 @@
     const netNames = {};
     for (const n of kids(root, 'net')) netNames[n[1]] = str(n[2]);
     const fps = [...kids(root, 'footprint'), ...kids(root, 'module')];
-    const items = [], supplies = {}, jacks = [], skipped = [];
+    const items = [], supplies = {}, jacks = [], skipped = [], assumed = new Set();
     const netOfPad = (pad) => { const n = kid(pad, 'net'); if (!n) return null; const nm = str(n[2]) || netNames[n[1]] || ''; return nm.replace(/^\//, '') || null; };
     const norm = (nm) => {
       if (!nm || /^(unconnected|net-\(.*-pad\d+\))/i.test(nm)) return nm ? 'nc_' + nm.replace(/\W/g, '_') : null;
       const pv = powerVolts(nm);
       if (pv === 0) return '0';
       if (typeof pv === 'number') { supplies['pwr_' + nm] = pv; return 'pwr_' + nm; }
-      if (pv === 'assume') { supplies['pwr_' + nm] = 9; warnings.push(`The net "${nm}" was assumed to be the +9 V supply.`); return 'pwr_' + nm; }
+      if (pv === 'assume') { supplies['pwr_' + nm] = 9; assumed.add('pwr_' + nm); return 'pwr_' + nm; }
       return nm;
     };
     for (const f of fps) {
@@ -373,7 +393,12 @@
       if (!ref) for (const t of kids(f, 'fp_text')) { if (str(t[1]) === 'reference') ref = str(t[2]); if (str(t[1]) === 'value') value = str(t[2]); }
       if (!ref || ref.startsWith('#') || /^J_PWR$/i.test(ref)) continue; // our own power pads: supplies come from the net names
       const pads = kids(f, 'pad').map((p) => ({ number: str(p[1]), net: norm(netOfPad(p)) })).filter((p) => p.number);
-      const R = ref.toUpperCase(), V = String(value || ''), F = fpName.toLowerCase();
+      // the kind of part comes from the reference letters; a reference like "Clip D1" is read by its last word
+      let R = ref.toUpperCase();
+      if (!/^[A-Z]+\d/.test(R)) { const m = R.match(/(?:^|[^A-Z0-9])([A-Z]+\d+[A-Z]?)$/); if (m) R = m[1]; }
+      const V = String(value || ''), F = fpName.toLowerCase();
+      // drawn names kept by Wamplame's own netlist (KiCad copies symbol fields onto footprints)
+      const wname = prop(f, 'Wamplame name'), wnameB = prop(f, 'Wamplame name B');
       const pad = (n) => (pads.find((p) => p.number === String(n)) || {}).net;
       const at = atOf(f);
       let it = null;
@@ -399,10 +424,10 @@
         else if (/78L|LM78|1117/i.test(V)) it = { type: 'reg', nodes: /1117/.test(V) ? { gnd: pad(1), out: pad(2), in: pad(3) } : { out: pad(1), gnd: pad(2), in: pad(3) }, props: { model: /05/.test(V) ? '78L05 (5 V)' : /1117/.test(V) ? 'LM1117-3.3 (3.3 V)' : '78L33 (3.3 V)' } };
         else if (/TL07[24]|TL08[24]|4558|5532|LM358|OPA2|NE5532|MC1458|LM1458|TL062|LF353|RC4558|OPA1652|OPA2134/i.test(V)) {
           const model = matchModel('opamp', V, 'TL072');
-          items.push({ type: 'opamp', name: ref + 'A', nodes: { o: pad(1), '-': pad(2), '+': pad(3) }, props: { model } });
+          items.push({ type: 'opamp', name: wname || ref + 'A', nodes: { o: pad(1), '-': pad(2), '+': pad(3) }, props: { model } });
           const used = (n) => pad(n) && !String(pad(n)).startsWith('nc_');
           if (!(used(5) || used(6) || used(7))) continue; // half B not used
-          it = { type: 'opamp', nameSuffix: 'B', nodes: { o: pad(7), '-': pad(6), '+': pad(5) }, props: { model } };
+          it = { type: 'opamp', nameSuffix: 'B', wname: wnameB, nodes: { o: pad(7), '-': pad(6), '+': pad(5) }, props: { model } };
         } else if (/TL071|LM741|OPA1|NE5534|TL061/i.test(V)) it = { type: 'opamp', nodes: { '-': pad(2), '+': pad(3), o: pad(6) }, props: { model: matchModel('opamp', V, 'TL072') } };
       } else if (/^OC\d/.test(R)) it = { type: 'opto', nodes: { a: pad(1), k: pad(2), r1: pad(3), r2: pad(4) }, props: /fast/i.test(V) ? { speed: 'Fast' } : {} };
       else if (/^T\d/.test(R) && pads.length === 4) it = { type: 'xfmr', nodes: { p1: pad(1), p2: pad(2), s1: pad(3), s2: pad(4) }, props: { ratio: (V.match(/1:([\d.]+)/) || [])[1] || '1', ...(V.match(/([\d.]+[munpk]?)H/) ? { value: V.match(/([\d.]+[munpk]?)H/)[1] } : {}) } };
@@ -411,12 +436,14 @@
       else if (/^Y\d/.test(R) && pads.length === 2) it = { type: 'crystal', nodes: { 1: pad(1), 2: pad(2) }, props: { value: (V.match(/[\d.]+[kM]?/) || ['32.768k'])[0] } };
       else if (/^V\d/.test(R) && /12A[XTU]7|ECC8[123]/i.test(V)) {
         const model = /12AT7|ECC81/i.test(V) ? '12AT7' : /12AU7|ECC82/i.test(V) ? '12AU7' : '12AX7';
-        if (pad(6) || pad(7) || pad(8)) items.push({ type: 'triode', name: ref + 'B', nodes: { p: pad(6), g: pad(7), k: pad(8) }, props: { model } });
-        it = { type: 'triode', nameSuffix: 'A', nodes: { p: pad(1), g: pad(2), k: pad(3) }, props: { model } };
-      } else if (/^(J|JACK)\d/.test(R) && (/jack|audio|switchcraft|1\/4|6\.35|neutrik|cliff/i.test(F + V) || /^(IN|OUT)$/i.test(V))) { jacks.push({ ref, pads, x: at[0], role: /^(IN|OUT)$/i.test(V) ? V.toUpperCase() : null }); continue; }
+        if (pad(6) || pad(7) || pad(8)) items.push({ type: 'triode', name: wnameB || ref + 'B', nodes: { p: pad(6), g: pad(7), k: pad(8) }, props: { model } });
+        it = { type: 'triode', nameSuffix: 'A', wname, nodes: { p: pad(1), g: pad(2), k: pad(3) }, props: { model } };
+      } else if (/^(J|JACK)\d/.test(R) && (/jack|audio|switchcraft|1\/4|6\.35|neutrik|cliff/i.test(F + V) || /^(IN|OUT)$/i.test(V))) { jacks.push({ ref: wname || ref, pads, x: at[0], role: /^(IN|OUT)$/i.test(V) ? V.toUpperCase() : null }); continue; }
       if (!it) { skipped.push(`${ref}${V ? ' ' + V : ''}`); continue; }
       for (const k of Object.keys(it.nodes)) if (it.nodes[k] == null || String(it.nodes[k]).startsWith('nc_')) delete it.nodes[k];
-      items.push({ name: ref + (it.nameSuffix || ''), ...it });
+      const nm = it.nameSuffix ? it.wname || ref + it.nameSuffix : wname || ref;
+      delete it.nameSuffix; delete it.wname;
+      items.push({ name: nm, ...it });
     }
     jacks.sort((a, b) => a.x - b.x).forEach((j, i, all) => {
       const sig = j.pads.find((p) => p.net && p.net !== '0' && !p.net.startsWith('nc_'));
@@ -424,6 +451,8 @@
       const isOut = j.role ? j.role === 'OUT' : /out/i.test(sig.net) || (!/in/i.test(sig.net) && i === all.length - 1 && all.length > 1);
       items.push({ type: isOut ? 'output' : 'input', name: j.ref, nodes: { [isOut ? 'i' : 'o']: sig.net }, props: {} });
     });
+    drivenSupplies(items, supplies);
+    for (const n of assumed) if (supplies[n] != null) warnings.push(`The net "${n.slice(4)}" was assumed to be the +9 V supply.`);
     if (skipped.length) warnings.push('Left out (not a part type Wamplame knows, or off-board): ' + skipped.join(', ') + '.');
     if (!items.length) throw new Error('no parts Wamplame knows were found on the board');
     return { doc: W.itemsToDoc(items, supplies, name), warnings, items, supplies };

@@ -43,7 +43,8 @@
   W.drawFreq = function (canvas, data, snaps, opts, hoverX) {
     if (!data) return message(canvas, opts.msg || 'Press Run to see the frequency response.');
     const { g, w, h } = setup(canvas);
-    const L = 40, R = 10, T = 10, B = 22;
+    const L = 40, R = 10, B = 22;
+    let T = 10;
     const fx = (f) => L + ((Math.log10(f) - 1) / (Math.log10(20000) - 1)) * (w - L - R);
     const all = [data, ...snaps];
     let lo, hi;
@@ -65,6 +66,31 @@
       lo = mid - span / 2; hi = mid + span / 2;
     }
     if (opts.center0 && opts.scale === 'auto') { const m = Math.max(Math.abs(lo), Math.abs(hi)); lo = -m; hi = m; }
+    // knob legend rows (line sample + text); on a narrow graph they go in a strip above it instead of
+    // a box that would cover the curves
+    let ovRows = null, strip = null;
+    if (ovc.length) {
+      g.font = '10px system-ui, sans-serif';
+      ovRows = ovc.map((d, i) => {
+        const mx = Math.max(...d.db.filter(isFinite)), mn = Math.min(...d.db.filter(isFinite));
+        const off = mx < lo ? ' (below the graph)' : mn > hi ? ' (above the graph)' : '';
+        return { text: `${d.label}${off}`, style: ovStyle(i, ovc.length) };
+      });
+      ovRows.push({ text: `now (${opts.overlay.now})`, style: ['--accent', []] });
+      if (w - L - R < 380) {
+        strip = [[]];
+        let x = 0;
+        const title = `${opts.overlay.name} at:`, tw0 = g.measureText(title).width + 8, maxW = w - 8;
+        x = tw0;
+        for (const r of ovRows) {
+          const iw = 22 + g.measureText(r.text).width + 10;
+          if (x + iw > maxW && strip[strip.length - 1].length) { strip.push([]); x = 0; }
+          strip[strip.length - 1].push({ ...r, x }); x += iw;
+        }
+        strip.title = title;
+        T = 10 + strip.length * 13;
+      }
+    }
     const fy = (db) => T + (1 - (db - lo) / (hi - lo)) * (h - T - B);
 
     // grid
@@ -75,7 +101,10 @@
       g.beginPath(); g.moveTo(x, T); g.lineTo(x, h - B); g.stroke();
       g.fillText(fmtF(f), x, h - 7);
     }
-    const step = (hi - lo) > 60 ? 20 : (hi - lo) > 30 ? 10 : 5;
+    // dB lines: at least 16 px apart, so the labels never run into each other on a short graph
+    const pxDb = (h - T - B) / (hi - lo);
+    let step = (hi - lo) > 60 ? 20 : (hi - lo) > 30 ? 10 : 5;
+    while (step * pxDb < 16 && step < 80) step = step === 5 ? 10 : step * 2;
     g.textAlign = 'right';
     for (let d = Math.ceil(lo / step) * step; d <= hi; d += step) {
       const y = Math.round(fy(d)) + 0.5;
@@ -99,14 +128,19 @@
     line(data, css('--accent'));
     // knob legend, top right: a line sample per curve, text in the normal ink
     let ovBox = null;
-    if (ovc.length) {
+    if (strip) {
       g.save(); g.setLineDash([]); g.font = '10px system-ui, sans-serif'; g.textAlign = 'left';
-      const rows = ovc.map((d, i) => {
-        const mx = Math.max(...d.db.filter(isFinite)), mn = Math.min(...d.db.filter(isFinite));
-        const off = mx < lo ? ' (below the graph)' : mn > hi ? ' (above the graph)' : '';
-        return { text: `${d.label}${off}`, style: ovStyle(i, ovc.length) };
-      });
-      rows.push({ text: `now (${opts.overlay.now})`, style: ['--accent', []] });
+      g.fillStyle = css('--muted'); g.fillText(strip.title, 4, 11);
+      strip.forEach((line, k) => line.forEach((r) => {
+        const x = 4 + r.x, y = 11 + k * 13;
+        g.strokeStyle = css(r.style[0]); g.lineWidth = 2; g.setLineDash(r.style[1]);
+        g.beginPath(); g.moveTo(x, y - 3); g.lineTo(x + 18, y - 3); g.stroke(); g.setLineDash([]);
+        g.fillStyle = css('--ink'); g.fillText(r.text, x + 22, y);
+      }));
+      g.restore();
+    } else if (ovc.length) {
+      g.save(); g.setLineDash([]); g.font = '10px system-ui, sans-serif'; g.textAlign = 'left';
+      const rows = ovRows;
       const title = `${opts.overlay.name} at:`;
       const tw = Math.max(g.measureText(title).width, ...rows.map((r) => 26 + g.measureText(r.text).width)) + 12;
       const bh = 14 + rows.length * 12 + 4;
@@ -170,7 +204,9 @@
     g.strokeStyle = css('--line'); g.lineWidth = 1; g.fillStyle = css('--muted'); g.font = '10px system-ui, sans-serif';
     // volts grid
     const nice = (r) => { const p = Math.pow(10, Math.floor(Math.log10(r))); const m = r / p; return (m < 2 ? 1 : m < 5 ? 2 : 5) * p; };
-    const vs = nice((hi - lo) / 5);
+    // volts lines at least ~20 px apart (2 to 6 of them), so the labels never overlap on short graphs
+    const niceUp = (r) => { const p = Math.pow(10, Math.floor(Math.log10(r))); const m = r / p; return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * p; };
+    const vs = niceUp((hi - lo) / Math.max(2, Math.min(6, Math.floor((h - T - B) / 20))));
     g.textAlign = 'right';
     for (let v = Math.ceil(lo / vs) * vs; v <= hi; v += vs) {
       const y = Math.round(vy(v)) + 0.5;

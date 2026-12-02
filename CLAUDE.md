@@ -103,7 +103,14 @@ on purpose. Knob changes debounce 350 ms and keep the PREVIOUS wet sound playing
 renders. Clips have a short musical `loop` (2-3 s; was 4 s). Cache keys round knobs to 5% steps,
 store the circuit output (amp + cabinet applied on play, so amp/cab changes don't re-simulate),
 80 MB cap, oldest first. After a setting reaches 48 kHz, neighbouring settings (each knob +-1, +-4
-steps, switches flipped) pre-render at 24 kHz in the background, cancelled by any user action.
+steps, switches flipped) pre-render at 24 kHz in the background in small ~30 ms ngspice pieces
+(`renderCircuit` option `targetMs`) with gaps, paused by `W.pedalPlayback.userActive()` (knob
+hover/press/wheel/focus) and cancelled by any knob move. Loops are seamless: ringing notes wrap onto
+the start (`loopClip`/`loopRecording`), each render starts with the loop's end as a run-in (0.3 s,
+1 s for echo pedals) and the amp/cab/room get a 1 s run-in. One playback gain per circuit+amp (set
+from the first setting heard, capped) so Level/Drive loudness changes are heard; bypass uses the
+same gain. Swaps are sequence-numbered so a slower cache hit can't win; amp/cab changes keep the
+circuit render (`W.pedalPlayback.restart()`). `tests/pedal-engine.js` covers these.
 `W.pedalPlayback.onState(cb)` gives {phase, progress, etaSeconds, quality, hearing, prefetch,
 error}; the pedal view shows a progress bar from it. The live-model "instant preview" was measured
 and rejected (fitting takes longer than a render and is weakest on the slowest pedals).
@@ -138,6 +145,15 @@ phaser JFETs linearised (worst THD 4.3% -> 0.8%, LFO thump 60 -> 5 mV); metal fi
 gain restaged; op-amp distortion clips unevenly (Si one way, Ge the other). `tests/starters-clean.js`
 checks clean-at-minimum, level knobs, knob directions and dead knobs; `clip.js`, `knobs.js`,
 `pedal-ui.js`, `pedal-playback.js` cover the new UI and playback.
+Review fixes: clip report decides op-amp feedback from the drawing (T-networks, long tone networks),
+fuzz transistors are 'by design' (role 'fuzz') unless stuck, saturation and cut-off reported
+separately, summary leads with the signal-path verdict; `W.build` errors on duplicate element
+names; `built.srcNode` is the guitar's open-circuit signal and the frequency response is plotted
+against it (so "Plugged into it" shows); the quick .ac runs on knob moves even with Live off.
+KiCad netlists use valid refs and carry the drawn name in a "Wamplame name" field (restored on board
+import); a net driven by a regulator output is not turned into a supply; SPICE import matches our own
+model names exactly; plain netlists import with an ideal guitar source; stripboards drop cuts that
+change no connection. Metal Tone was backwards too (fixed; starters-clean checks Tone direction).
 
 Four-agent review round (simulation, audio, import/export, UI), all fixed and re-tested:
 bipolar supplies (distinct VRAIL_P/N names); tags match ignoring case; 1 ohm coil resistance
@@ -208,7 +224,8 @@ wires around part bodies, verifies every net; specs for the four generated start
 `node tests/run-all.js` runs the browser tests in `tests/` (Playwright + Chromium; see
 tests/README.md): data (starters, blocks, layouts, KiCad boards, tutorials, calculators),
 roundtrip (SPICE and own-KiCad-netlist board, per pin), stability (steady note, no drift),
-starters-clean, start-state, ui, knobs, clip, pedal, pedal-ui, pedal-playback, pedal-cache, audio. All must
+starters-clean, start-state, ui, knobs, clip, pedal, pedal-ui, pedal-cache, pedal-playback, pedal-engine,
+audio. All must
 pass before committing. Multi-agent review: `/review` (.claude/commands/review.md) runs the four
 reviewers in .claude/agents/ in parallel (they only report), then the main session fixes, re-runs
 the tests and commits. What the tests and earlier rounds established: every block's `nets` match
