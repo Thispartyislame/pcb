@@ -16,6 +16,10 @@ Race conditions (knob moved, Stop pressed or clip/amp changed during a render; c
 
 For audio in Chromium launch with `--autoplay-policy=no-user-gesture-required`; for a fake guitar add `--use-fake-ui-for-media-stream --use-fake-device-for-media-stream --use-file-for-fake-audio-capture=<a wav you generate>` (pass these as `open({ args: [...] })`). Useful: `W.renderCircuit(doc, volts48k, 'fast'|'best', onProgress, isCancelled, opts)`, `W.audioInternals`, `W.liveFit`, `W.liveTestProcess`, `W.liveForRate`, `W.liveState`, `W.showPedal`, `W.__pvCache()`.
 
+## Also check
+
+Stability: a steady note in must give a steady sound out (`tests/stability.js`). A pedal that sounds right for a second and then turns to fuzz usually has a drifting bias or slow oscillation (an unbuffered VREF under several high-gain stages); confirm with one uninterrupted `.tran` before blaming the simulator. See "Circuit design rules" in CLAUDE.md.
+
 ## Ground rules (all reviewers)
 
 - Read CLAUDE.md first: architecture, conventions, and what each module does.

@@ -18,7 +18,8 @@
     return doc;
   }
   W.makeDoc = make;
-  const color = (doc, c) => Object.assign(doc, { color: c });
+  // pedal colour, and optionally the guitar clip the pedal view should start with
+  const color = (doc, c, clip) => Object.assign(doc, { color: c }, clip ? { clip } : {});
 
   W.STARTERS = [
     {
@@ -275,7 +276,12 @@
         ['ground', 'G9', 1150, 180],
         ['capacitor', 'C10', 1190, 140, 1, { value: '47u', kind: 'Electrolytic (+ on left)' }],
         ['ground', 'G10', 1190, 160],
-        ['tag', 'T4', 1200, 120, 0, { tag: 'VREF' }],
+        ['tag', 'T4', 1200, 120, 0, { tag: 'VBIAS' }],
+        // the spare op-amp half buffers VREF: high-gain stages sharing an unbuffered divider
+        // pull it around and the whole pedal oscillates slowly (motorboating)
+        ['opamp', 'IC4', 1310, 210, 0, { model: 'TL072' }],
+        ['tag', 'T7', 1260, 220, 0, { tag: 'VBIAS' }, true],
+        ['tag', 'T8', 1370, 210, 0, { tag: 'VREF' }],
       ], [
         [100, 200, 120, 200], [160, 200, 220, 200], [220, 180, 220, 140], [280, 140, 280, 190], [220, 180, 160, 180],
         [280, 190, 300, 190], [340, 190, 420, 190], [420, 170, 420, 130], [450, 150, 480, 150], [480, 130, 480, 180], [420, 170, 360, 170],
@@ -285,6 +291,8 @@
         [810, 170, 840, 170], [840, 170, 840, 250], [900, 170, 940, 170], [940, 170, 940, 180], [880, 250, 940, 250], [940, 250, 940, 240],
         [1000, 210, 1020, 210], [1040, 240, 1040, 290], [1040, 290, 1080, 290],
         [1150, 120, 1190, 120], [1190, 120, 1200, 120],
+        [1260, 220, 1280, 220], [1340, 210, 1340, 170], [1340, 170, 1270, 170], [1270, 170, 1270, 200],
+        [1270, 200, 1280, 200], [1340, 210, 1370, 210],
       ]),
     },
     {
@@ -344,7 +352,12 @@
         ['ground', 'G4', 900, 180],
         ['capacitor', 'C9', 940, 140, 1, { value: '47u', kind: 'Electrolytic (+ on left)' }],
         ['ground', 'G5', 940, 160],
-        ['tag', 'T7', 950, 120, 0, { tag: 'VREF' }],
+        ['tag', 'T7', 950, 120, 0, { tag: 'VBIAS' }],
+        // the spare op-amp half buffers VREF: high-gain stages sharing an unbuffered divider
+        // pull it around and the whole pedal oscillates slowly (motorboating)
+        ['opamp', 'IC4', 1060, 210, 0, { model: 'TL072' }],
+        ['tag', 'T8', 1010, 220, 0, { tag: 'VBIAS' }, true],
+        ['tag', 'T9', 1120, 210, 0, { tag: 'VREF' }],
       ], [
         [100, 200, 120, 200], [160, 200, 220, 200], [220, 180, 220, 140], [250, 160, 280, 160], [280, 140, 280, 190], [220, 180, 160, 180],
         [340, 190, 370, 190], [340, 230, 370, 230],
@@ -354,6 +367,8 @@
         [520, -50, 520, -80], [520, -80, 540, -80], [580, -50, 580, -80], [580, -80, 600, -80],
         [680, 170, 700, 170], [740, 170, 760, 170], [780, 200, 780, 250], [780, 250, 820, 250],
         [900, 120, 940, 120], [940, 120, 950, 120],
+        [1010, 220, 1030, 220], [1090, 210, 1090, 170], [1090, 170, 1020, 170], [1020, 170, 1020, 200],
+        [1020, 200, 1030, 200], [1090, 210, 1120, 210],
       ]),
     },
     {
@@ -620,7 +635,7 @@
     },
     {
       name: 'Octave up',
-      about: 'Gain stage, then a transistor phase splitter feeding two germanium diodes as a full-wave rectifier: the folded waveform rings an octave above the note. Best on the neck pickup, above the 12th fret.',
+      about: 'Gain stage, then a transistor phase splitter feeding two germanium diodes as a full-wave rectifier: the folded waveform rings an octave above the note. Play single notes: on chords, octave-up circuits turn into a harsh, ring-modulated fuzz (real ones do too). Best on the neck pickup, above the 12th fret.',
       doc: () => color(make('Octave up', '9V', [
         ['input', 'J1', 40, 220],
         ['capacitor', 'C1', 90, 220],
@@ -681,7 +696,7 @@
         [620, 270, 660, 270], [680, 240, 740, 240], [740, 240, 740, 260], [660, 210, 660, 190],
         [760, 70, 760, 50], [760, 130, 760, 150], [760, 130, 760, 150], [760, 150, 810, 150],
         [760, 210, 760, 230], [810, 190, 810, 210],
-      ]), '#7a4fd6'),
+      ]), '#7a4fd6', 'lead'),
     },
   ];
   W.EXAMPLES = W.STARTERS;

@@ -20,6 +20,7 @@ A full run takes 10 to 20 minutes (audio rendering is slow).
 |---|---|
 | `data.js` | Every starter simulates with no warnings; every block's drawing makes the connections it declares; stripboard and breadboard layouts pass `W.verifyLayout` (and it catches faults); KiCad boards from the starters re-import; tutorials cover every part and wire; calculators never give NaN. Set `KICAD_SCH_DIR` to a folder of KiCad projects to also import real schematics. |
 | `roundtrip.js` | SPICE export then import, and Wamplame's own KiCad netlist made into a board then imported, give identical voltages at every part pin for every starter. |
+| `stability.js` | Every starter gives a steady sound for a steady note over 3 s (no drift, no slow oscillation, bias nets hold still). Catches high-gain designs with an unbuffered VREF. |
 | `ui.js` | Menus, files, exports, layouts, calculators, Compare, and two tutorials built by hand with the mouse. |
 | `pedal.js` | Home screen, gallery, pedal view (play, footswitch, knobs), Hear it, guitar panel. |
 | `pedal-cache.js` | The pedal view re-renders after a part changes instead of replaying old audio. |

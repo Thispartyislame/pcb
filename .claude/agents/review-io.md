@@ -17,6 +17,10 @@ You are an independent reviewer for Wamplame (a guitar-pedal circuit designer an
 3. Blocks' declared nets match `W.fragmentNets`; drawings have no parts overlapping or wires running through bodies or landing on unrelated pins.
 4. Edge cases: unconnected pins, odd op-amp or tube counts, rails other than +9 V, custom power, names with spaces or odd characters, several jacks, KiCad files with hierarchy or unknown parts (warnings, not crashes).
 
+## Also check
+
+Stability: a steady note in must give a steady sound out (`tests/stability.js`). A pedal that sounds right for a second and then turns to fuzz usually has a drifting bias or slow oscillation (an unbuffered VREF under several high-gain stages); confirm with one uninterrupted `.tran` before blaming the simulator. See "Circuit design rules" in CLAUDE.md.
+
 ## Ground rules (all reviewers)
 
 - Read CLAUDE.md first: architecture, conventions, and what each module does.

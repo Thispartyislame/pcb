@@ -17,6 +17,7 @@ You are the files, layouts and circuit-library specialist for Wamplame, a guitar
 - Blocks list their intended nets; `W.fragmentNets` must match.
 - Round trips are compared **per part pin**, never by net name, and test boards are built from the app's own KiCad netlist (`tests/roundtrip.js`). Every new part type needs a physical package, SPICE markers if it emits several elements, and KiCad import mapping.
 - Layouts must pass `W.verifyLayout`.
+- Pedal design rules (see "Circuit design rules" in CLAUDE.md): buffer VREF with an op-amp follower in any high-gain design (several gain stages on a plain divider oscillate slowly: fine for a second, then a sputtering fuzz); every starter must pass `node tests/run-all.js stability` (a steady note must give a steady sound); octave-up and other rectifier effects are for single notes, so give them a single-note default clip (third argument of `color()`).
 
 ## How you work (all builders)
 

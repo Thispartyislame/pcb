@@ -187,6 +187,8 @@
           <p class="note">The sound comes from simulating every part of the real circuit, which takes a few seconds for each knob setting. You'll hear the guitar straight away while it works; turn the knobs while it plays and the new sound fades in when it's ready. Settings you've heard before switch instantly.</p>
         </div>
       </div>`;
+    // some pedals sound best with a particular clip (octave-up: single notes)
+    if (W.app.doc.clip && W.CLIPS.some((c) => c.id === W.app.doc.clip)) $('#pv-src').value = W.app.doc.clip;
     el.hidden = false;
     drawPedal();
     focusFirst(el, '#pv-play');

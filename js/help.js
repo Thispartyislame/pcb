@@ -264,7 +264,7 @@
       title: 'High-gain metal distortion', level: 'Advanced', starter: 'High-gain metal distortion',
       intro: 'Modern high-gain pedals stack several gain stages with clipping between them, then scoop the mids. This one has three op-amp stages and two rounds of hard clipping.',
       steps: [
-        { t: 'Half-supply reference', parts: ['V1', 'R13', 'R14', 'G9', 'C10', 'G10', 'T4'], x: 'VREF (4.5 V), used by all three op-amp stages and by the clipping diodes.' },
+        { t: 'Half-supply reference', parts: ['V1', 'R13', 'R14', 'G9', 'C10', 'G10', 'T4', 'IC4', 'T7', 'T8'], x: 'The divider makes 4.5 V (VBIAS); the spare half of the op-amp chip copies it as VREF for all three stages and the clipping diodes. That buffer matters: with this much gain, stages sharing a plain divider pull it around and the pedal oscillates slowly (“motorboating”).' },
         { t: 'Stage 1: tight first gain stage', parts: ['J1', 'C1', 'R1', 'T1', 'IC1', 'R2', 'R3', 'C2', 'G1'], x: 'About 22× gain, but only above roughly 1.5 kHz (R3 with C2). Cutting the lows before the distortion keeps palm mutes tight instead of farty.' },
         { t: 'Stage 2: the Dist knob', parts: ['C3', 'R4', 'T2', 'IC2', 'VR1', 'R5', 'C4', 'G2'], x: 'Gain up to about 500×. Together with stage 1 that’s far more gain than any guitar signal needs: everything is going to clip.' },
         { t: 'First clipping', parts: ['R6', 'D1', 'D2', 'T5'], x: 'Diodes from the signal to VREF clamp it at ±0.6 V. They return to VREF, not ground, because the op-amp output sits at 4.5 V.' },
@@ -280,7 +280,7 @@
       title: 'Dual-peak heavy distortion (the “chainsaw” sound)', level: 'Advanced', starter: 'Dual-peak heavy distortion',
       intro: 'A famous old-school metal sound comes from a high-gain distortion followed by two resonant boosts, one low and one in the upper mids, turned all the way up. This builds that recipe from scratch.',
       steps: [
-        { t: 'Half-supply reference', parts: ['V1', 'R11', 'R12', 'G4', 'C9', 'G5', 'T7'], x: 'VREF (4.5 V) for the three op-amps and the clipping diodes.' },
+        { t: 'Half-supply reference', parts: ['V1', 'R11', 'R12', 'G4', 'C9', 'G5', 'T7', 'IC4', 'T8', 'T9'], x: 'The divider makes 4.5 V (VBIAS); the spare half of the op-amp chip copies it as VREF for the three stages and the clipping diodes. With this much gain, a plain divider gets pulled around and the pedal oscillates slowly (“motorboating”): the buffer stops that.' },
         { t: 'Stage 1: gain and the Dist knob', parts: ['J1', 'C1', 'R1', 'T1', 'IC1', 'VR1', 'R2', 'C2', 'G1'], x: 'Up to about 500× gain. R2 and C2 trim the deepest bass out of the gain so the low end stays tight.' },
         { t: 'First clipping', parts: ['R3', 'D1', 'D2', 'T2'], x: 'Two diodes to VREF clip the signal hard at ±0.6 V.' },
         { t: 'Stage 2: gain with diodes in the loop', parts: ['C3', 'R4', 'T3', 'IC2', 'R5', 'D3', 'D4', 'R6', 'C4', 'G2'], x: 'Another gain stage, this time with diodes in its feedback loop: a second, smoother round of clipping that adds density and sustain.' },

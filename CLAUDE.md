@@ -117,6 +117,25 @@ part dropped onto another net is put back), group rotate/flip, Space/Enter press
 buttons, Esc closes menus/home/pedal view, Enter places in place mode, lessons keep and restore
 the user's circuit (autosave paused), Back keeps work, step-focused zoom.
 
+## Circuit design rules (learned the hard way)
+- **Buffer VREF in high-gain designs.** Several high-gain op-amp stages sharing a plain
+  10k/10k + 47u divider pull it around and the pedal oscillates slowly ("motorboating"): it sounds
+  right for about a second, then turns into a sputtering, lopsided fuzz. This is real circuit
+  behaviour (an uninterrupted ngspice run does it too), not a simulator artifact. Fix: an op-amp
+  follower (a spare half is usually free) makes VREF from the divider's VBIAS. The high-gain metal
+  and dual-peak starters do this. `tests/stability.js` feeds every starter a steady note for 3 s
+  and fails on drift, slow oscillation or moving bias nets; run it for any new or changed pedal.
+- **Octave-up (full-wave rectifier) circuits are for single notes.** On chords they produce harsh,
+  ring-modulator-like intermodulation, as real ones do. The octave starter opens the pedal view on
+  the single-note lead clip (`doc.clip`, set via the third argument of `color()` in examples.js).
+- **Judge "it sounds wrong" with measurements before changing models:** a steady tone (drift,
+  `tests/stability.js`), a pure tone's spectrum (only harmonics = no aliasing or oscillation; the
+  same result at `renderCircuit(..., { rate: 96000 })` = no aliasing), and chunked vs one
+  uninterrupted `.tran` (seams). All three were clean for the dual-peak; its buzz at extreme
+  settings is a near-square wave, as designed. The built-in guitar was made more natural (tuning
+  spread, pick bend, vibrato, two polarisations) because perfectly regular strings sound synthetic
+  under heavy distortion. Coil currents are carried between audio chunks (`IC=` with `uic`).
+
 ## Working with agents
 Specialist builders in .claude/agents own areas of the code and edit only their own files:
 dev-sim (units, parts, chips, fxparts, circuit, sim), dev-audio (audio, dsp, nam, live, pedal-view
@@ -132,7 +151,8 @@ wires around part bodies, verifies every net; specs for the four generated start
 ## Testing
 `node tests/run-all.js` runs the browser tests in `tests/` (Playwright + Chromium; see
 tests/README.md): data (starters, blocks, layouts, KiCad boards, tutorials, calculators),
-roundtrip (SPICE and own-KiCad-netlist board, per pin), ui, pedal, pedal-cache, audio. All must
+roundtrip (SPICE and own-KiCad-netlist board, per pin), stability (steady note, no drift), ui,
+pedal, pedal-cache, audio. All must
 pass before committing. Multi-agent review: `/review` (.claude/commands/review.md) runs the four
 reviewers in .claude/agents/ in parallel (they only report), then the main session fixes, re-runs
 the tests and commits. What the tests and earlier rounds established: every block's `nets` match
