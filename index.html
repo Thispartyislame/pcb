@@ -67,6 +67,7 @@
         <div class="menu-list">
           <button data-cmd="fit">Zoom to fit <kbd>Space</kbd></button>
           <button data-cmd="toggleVolts">Show / hide voltages</button>
+          <button data-cmd="toggleClip">Show / hide where it clips</button>
           <button data-cmd="toggleGrid">Show / hide grid</button>
           <button data-cmd="theme">Light / dark</button>
           <button data-cmd="togglePlots">Show / hide graphs</button>
@@ -109,12 +110,16 @@
           <g id="l-ghost"></g>
           <g id="l-wires"></g>
           <g id="l-parts"></g>
+          <g id="l-clip"></g>
           <g id="l-dots"></g>
           <g id="l-volts"></g>
           <g id="l-over"></g>
         </g>
       </svg>
       <div id="tip" class="tip" hidden></div>
+      <div id="clip-legend" class="clip-legend" hidden aria-label="Clipping marks">
+        <span class="clip-tag ok">✓ OK</span><span class="clip-tag near">! Near limit</span><span class="clip-tag clip">✕ Clipping</span><span class="clip-tag design">~ By design</span>
+      </div>
       <div class="zoom">
         <button data-cmd="zoomOut" title="Zoom out">−</button>
         <span id="zoom-pct">100%</span>
@@ -133,13 +138,14 @@
           <select id="freq-scale" title="Vertical scale">
             <option value="auto">Scale: auto</option><option value="20">Close (20 dB)</option><option value="40">Normal (40 dB)</option><option value="80">Wide (80 dB)</option>
           </select>
+          <select id="freq-knob" aria-label="What does this knob do?" disabled><option value="">What a knob does: off</option></select>
           <label class="chk"><input type="checkbox" id="freq-center"> Center 0 dB</label>
           <span class="btn-pair"><button data-cmd="snapFreq">Snapshot</button><button data-cmd="clearFreq">Clear</button></span>
           </span>
         </div>
         <div class="cv"><canvas id="freq" title="Click to enlarge"></canvas></div>
       </div>
-      <div class="plot">
+      <div class="plot plot-wave">
         <div class="plot-head">
           <b>Waveform</b>
           <span class="plot-read" id="wave-read"></span>
@@ -148,6 +154,10 @@
           <label class="chk"><input type="checkbox" id="wave-input"> Show input</label>
           <span class="btn-pair"><button data-cmd="snapWave">Snapshot</button><button data-cmd="clearWave">Clear</button></span>
           </span>
+        </div>
+        <div class="clip-bar" id="clip-bar">
+          <button id="clip-toggle" class="clip-chip" data-cmd="toggleClip" aria-pressed="true">Show where it clips</button>
+          <span id="clip-sum" class="clip-sum" role="status"></span>
         </div>
         <div class="cv"><canvas id="wave" title="Click to enlarge"></canvas></div>
       </div>

@@ -420,7 +420,7 @@
   }
   // loudness: like Hear it, a typical guitar through the amp comes out at about -20 dBFS (RMS)
   async function updateMakeup() {
-    const amp = ampNow(), key = [amp, level(), trimDb()].join('|');
+    const amp = ampNow(), key = [amp, level(), trimDb(), W.cab ? W.cab.key() : ''].join('|');
     if (key === L.makeupKey) return;
     L.makeupKey = key;
     const I = AI(), ref = I.makeClip(W.CLIPS[0].id).map((v) => v * level());

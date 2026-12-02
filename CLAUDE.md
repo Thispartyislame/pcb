@@ -96,12 +96,48 @@ covers the whole circuit. KiCad netlist names lone pins `unconnected-(REF-PadN)`
    ignoring case. Live guitar: amp shapers have headroom (curve over +-8, `shaperNodes`), output
    makeup to -20 dBFS like Hear it plus limiter, auto input channel and auto level; simple panel.
 
-Pedal view playback (`js/home.js`): Play starts the dry loop at once; the circuit renders in the
-background (24 kHz quick pass, then 48 kHz) and crossfades in at the same loop position; knob
-changes debounce 450 ms and re-render while the old sound plays; cache keyed by the whole circuit.
+Pedal view playback (`js/home.js`, engine `W.pedalPlayback`): with the footswitch on, Play is
+silent until the first 24 kHz render is ready (no bypassed guitar first), then the pedal plays from
+the top of the loop and the 48 kHz version swaps in at the same position; footswitch off plays dry
+on purpose. Knob changes debounce 350 ms and keep the PREVIOUS wet sound playing while the new one
+renders. Clips have a short musical `loop` (2-3 s; was 4 s). Cache keys round knobs to 5% steps,
+store the circuit output (amp + cabinet applied on play, so amp/cab changes don't re-simulate),
+80 MB cap, oldest first. After a setting reaches 48 kHz, neighbouring settings (each knob +-1, +-4
+steps, switches flipped) pre-render at 24 kHz in the background, cancelled by any user action.
+`W.pedalPlayback.onState(cb)` gives {phase, progress, etaSeconds, quality, hearing, prefetch,
+error}; the pedal view shows a progress bar from it. The live-model "instant preview" was measured
+and rejected (fitting takes longer than a render and is weakest on the slowest pedals).
 `W.renderCircuit` yields a real task (MessageChannel) after every chunk, so the page paints and
 takes input during renders (longest freeze ~ one chunk, 0.1-0.25 s; before: the whole render).
-Render cost is ngspice itself (~100 us per sample per step), not JS.
+Render cost is ngspice itself (~100 us per sample per step), not JS. The first chunk now uses
+`uic` with the full .op state (internal nodes, coil currents), nudged +-1 uV on drawing nets so
+LFOs start; a t = 0 row is added because `uic` results start one step later (before: ngspice's own
+transient op could fail and renders started near 0 V and drifted; `tests/start-state.js`).
+
+Sound-quality round (12): `W.cab` (dsp.js/audio.js): load your own cabinet impulse response
+(.wav, any rate/bit depth, resampled, trimmed, loudness-matched, stored as samples in localStorage)
+used by Hear it, pedal view, Compare and live play; `W.dsp.cabIR(rate)` returns it when chosen; all
+cache keys include `W.cab.key()`. The designed cab was ~10 dB too dark above 5 kHz (now about
+-8/-22/-29 dB at 6/8/10 kHz re 1 kHz). Simulator: each diode gets a small fixed IS/N tolerance
+derived from its name (own `.model` line, so SPICE export carries it; `W.TOLERANCE=false` turns it
+off) so pairs are no longer perfectly matched (even harmonics); the guitar input has a source
+impedance prop "Plugged into it" (single coil 6k8 + 2.5 H default, humbucker, buffer/ideal;
+`W.INPUT_SOURCES`) which matters a lot for fuzz and treble boosters; `W.sim.run` retries a .tran
+that stops with "Timestep too small" with tighter/gear options. `W.clipReport(doc, built, result)`
+/ `W.clipReportNodes(doc, nodes, rate)` (circuit.js) rate every op-amp, transistor, tube, OTA and
+diode ok/near/clip over the test note, with `first`, `firstFault`, `summary`, plain-English
+`detail`, and `byDesign` roles (clipper diodes, op-amps without negative feedback = comparators/LFOs,
+JFETs as voltage-controlled resistors). The editor marks parts after Run (layer `#l-clip`, badges +
+outline styles, not colour alone; purple = by design; chip "Show where it clips"; `A.clipRep`,
+since `A.clip` is the clipboard). Knob moves run a quick .ac first and redraw the response at once
+(latest-wins, one in flight; full .op/.tran 300 ms after the knob rests); "What a knob does"
+overlays a knob at 0/50/100% (3 .ac runs, cached); the pedal view has the same tone graph
+(collapsible, `A.plotHooks`). Starter review: six knobs were wired backwards (octave Level, chorus
+Rate/Depth, phaser Speed, echo Repeats/Mix) plus the LFO block; octave up got a buffered Blend knob;
+phaser JFETs linearised (worst THD 4.3% -> 0.8%, LFO thump 60 -> 5 mV); metal fizz filtered; dual-peak
+gain restaged; op-amp distortion clips unevenly (Si one way, Ge the other). `tests/starters-clean.js`
+checks clean-at-minimum, level knobs, knob directions and dead knobs; `clip.js`, `knobs.js`,
+`pedal-ui.js`, `pedal-playback.js` cover the new UI and playback.
 
 Four-agent review round (simulation, audio, import/export, UI), all fixed and re-tested:
 bipolar supplies (distinct VRAIL_P/N names); tags match ignoring case; 1 ohm coil resistance
@@ -135,6 +171,26 @@ the user's circuit (autosave paused), Back keeps work, step-focused zoom.
   settings is a near-square wave, as designed. The built-in guitar was made more natural (tuning
   spread, pick bend, vibrato, two polarisations) because perfectly regular strings sound synthetic
   under heavy distortion. Coil currents are carried between audio chunks (`IC=` with `uic`).
+- **Pot direction: knob at 100% puts the wiper at pin 3.** Volume, blend, depth, repeats, mix:
+  signal on pin 3, ground (or the other source) on pin 1. A resistance that should shrink as you
+  turn up (LFO speed): pins 2-3 with pin 1 tied to the wiper, C (reverse-log) taper.
+  `tests/starters-clean.js` catches backwards and dead knobs.
+- **Keep signal and LFO currents out of VREF.** LFO dividers return to GND/+9 and gain-leg caps to
+  ground where VREF-referenced nodes are sensitive; VREF wobble comes out as LFO thump or leaked dry
+  signal. Buffering VREF is the other cure.
+- **JFET as a voltage-controlled resistor (phasers):** feed half the drain signal to the gate
+  (drain-to-gate resistor equal to the gate resistor) and keep the sweep away from pinch-off; it
+  stays linear only while the drain swing is under about twice the overdrive voltage.
+- **Blend pots need low-impedance sources at both ends** (buffer the effect side) or they leak one
+  signal into the other.
+- **Filter after clipping through a series resistor.** A cap on a hard-driven clipper node barely
+  softens it, a cap after a coupling cap is a divider, and a feedback cap in a non-inverting stage
+  can't cut below unity gain. Put the low-pass after a resistor, after the last clipping.
+- **Uneven clipping** (Si one way, Ge the other, or 1 vs 2 diodes) adds even harmonics, most at
+  moderate drive; a coupling cap before a hard clipper re-centres the wave and hides it.
+- **Check headroom after clipping:** EQ/boost stages after the clipper must keep peak gain x clipped
+  level under the op-amp's swing (TL072 about +-3 V on 9 V) at default settings.
+- **Measure LFO pedals with `renderCircuit`** (it nudges the start), not a plain .tran.
 
 ## Working with agents
 Specialist builders in .claude/agents own areas of the code and edit only their own files:
@@ -151,8 +207,8 @@ wires around part bodies, verifies every net; specs for the four generated start
 ## Testing
 `node tests/run-all.js` runs the browser tests in `tests/` (Playwright + Chromium; see
 tests/README.md): data (starters, blocks, layouts, KiCad boards, tutorials, calculators),
-roundtrip (SPICE and own-KiCad-netlist board, per pin), stability (steady note, no drift), ui,
-pedal, pedal-cache, audio. All must
+roundtrip (SPICE and own-KiCad-netlist board, per pin), stability (steady note, no drift),
+starters-clean, start-state, ui, knobs, clip, pedal, pedal-ui, pedal-playback, pedal-cache, audio. All must
 pass before committing. Multi-agent review: `/review` (.claude/commands/review.md) runs the four
 reviewers in .claude/agents/ in parallel (they only report), then the main session fixes, re-runs
 the tests and commits. What the tests and earlier rounds established: every block's `nets` match

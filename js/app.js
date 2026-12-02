@@ -20,6 +20,8 @@
     undo: [], redo: [],
     issues: [], results: null, stale: true, hasRun: false,
     showVolts: true, conn: null, hover: null, clip: null, pasteN: 0,
+    // "Where is it clipping?": W.clipReport of the last test-note run (A.clip is the copy/paste clipboard)
+    clipRep: null, clipStale: false, showClip: true,
   };
   W.app = A;
 
@@ -53,6 +55,7 @@
   let saveT = 0, liveT = 0;
   function changed(opts = {}) {
     A.stale = true;
+    if (A.clipRep) A.clipStale = true;
     precheck();
     if (W.tutorialOnChange) W.tutorialOnChange();
     render();
@@ -65,7 +68,9 @@
       catch { $('#save-state').textContent = A.doc.trace ? 'Not saved in the browser (the tracing picture is too big). Use File → Save file.' : 'Not saved (browser storage blocked). Use File → Save file.'; }
     }, 400);
     if (W.audioCircuitChanged) W.audioCircuitChanged();
-    if (A.hasRun && $('#live').checked && !opts.noRun) { clearTimeout(liveT); liveT = setTimeout(run, opts.fast ? 30 : 250); }
+    fillKnobMenu();
+    if (!opts.noRun) rerunSoon(opts.fast ? 30 : 250);
+    else docGen++;
   }
 
   // Cheap checks while drawing (no simulation)
@@ -82,6 +87,7 @@
     if (running) { rerun = true; return; }
     running = true;
     A.hasRun = true;
+    const gen = docGen;
     const btn = $('#run');
     btn.classList.add('busy');
     try {
@@ -99,31 +105,29 @@
         }
       }
       // graphs: frequency response (.ac) and the test-note waveform (.tran)
-      let freq = null, wave = null, plotMsg = null;
+      let freq = null, wave = null, plotMsg = null, clipRep = null;
       if (results) {
         const ctx = built.ctx;
         if (!ctx.inputNet || !ctx.outputNet) plotMsg = 'Add a Guitar input and an Output to see the graphs.';
         else {
-          const ac = W.build(A.doc, '.ac dec 40 10 20000');
-          const r1 = await W.sim.run(ac.netlist);
-          const vec = (r, n) => { const d = r.data.find((x) => x.name.toLowerCase() === n.toLowerCase()); return d ? Array.from(d.values) : null; };
-          if (r1.result) {
-            const f = vec(r1.result, 'frequency').map((x) => (typeof x === 'object' ? x.real : x));
-            const vo = vec(r1.result, `v(${ctx.outputNet})`), vi = vec(r1.result, `v(${ctx.inputNet})`);
-            if (vo && vi) freq = { f, db: vo.map((o, i) => 20 * Math.log10(Math.max(1e-12, Math.hypot(o.real, o.img)) / Math.max(1e-12, Math.hypot(vi[i].real, vi[i].img)))) };
-          }
+          // a quick .ac for exactly this circuit may already be on the graph (knob drags)
+          freq = A.freqGen === gen && A.freq ? A.freq : await acResponse(A.doc);
           const inP = A.doc.parts.find((p) => p.type === 'input');
           const f0 = W.parseValue(inP.props.freq) > 0 ? W.parseValue(inP.props.freq) : 220;
           const per = 1 / f0, step = per / 250, t0 = 8 * per, t1 = t0 + 3 * per;
           const tr = W.build(A.doc, `.tran ${W.spiceNum(step)} ${W.spiceNum(t1)} ${W.spiceNum(t0)} ${W.spiceNum(step)}`);
           const r2 = await W.sim.run(tr.netlist);
+          const vec = (r, n) => { const d = r.data.find((x) => x.name.toLowerCase() === n.toLowerCase()); return d ? Array.from(d.values) : null; };
           if (r2.result) {
             const t = vec(r2.result, 'time'), out = vec(r2.result, `v(${ctx.outputNet})`), inp = vec(r2.result, `v(${ctx.inputNet})`);
             if (t && out && inp) wave = { t, out, inp, f0 };
+            try { clipRep = W.clipReport ? W.clipReport(A.doc, tr, r2.result) : null; } catch (e) { console.warn('clip report', e); }
           } else plotMsg = 'The waveform could not be simulated. ' + W.explainSimError(r2.errors, tr).text;
         }
       }
-      A.freq = freq; A.wave = wave; A.plotMsg = plotMsg;
+      if (gen >= A.freqGen) { A.freq = freq; A.freqGen = gen; }
+      A.wave = wave; A.plotMsg = plotMsg;
+      A.clipRep = clipRep; A.clipStale = false;
       A.results = results;
       A.issues = issues;
       A.stale = false;
@@ -139,6 +143,113 @@
     running = false;
     renderIssues(); render(); renderProps(); drawPlots();
     if (rerun) { rerun = false; run(); }
+    else updateOverlay();
+  }
+
+  // ---------------- instant response (.ac only) ----------------
+  // An .ac run takes a fraction of a second, the .tran and audio take longer. When a knob moves,
+  // the response graph is redrawn from a quick .ac straight away (latest wins, at most one in
+  // flight); the full Run follows when the knob rests. docGen counts circuit changes so an older
+  // result never replaces a newer one.
+  let docGen = 0;
+  A.freqGen = -1;
+  // -> {f, db} (output over input, dB) or null if the circuit can't be analysed
+  async function acResponse(doc) {
+    const ac = W.build(doc, '.ac dec 40 10 20000');
+    const ctx = ac.ctx;
+    if (!ac.netlist || !ctx || !ctx.inputNet || !ctx.outputNet) return null;
+    const r = await W.sim.run(ac.netlist);
+    if (!r.result) return null;
+    const vec = (n) => { const d = r.result.data.find((x) => x.name.toLowerCase() === n.toLowerCase()); return d ? Array.from(d.values) : null; };
+    const fv = vec('frequency'), vo = vec(`v(${ctx.outputNet})`), vi = vec(`v(${ctx.inputNet})`);
+    if (!fv || !vo || !vi) return null;
+    const mag = (c) => Math.max(1e-12, Math.hypot(c.real, c.img));
+    return { f: fv.map((x) => (typeof x === 'object' ? x.real : x)), db: vo.map((o, i) => 20 * Math.log10(mag(o) / mag(vi[i]))) };
+  }
+  W.acResponse = acResponse;
+  const quick = { busy: false, again: false };
+  async function quickFreq() {
+    if (quick.busy) { quick.again = true; return; }
+    quick.busy = true;
+    try {
+      do {
+        quick.again = false;
+        const gen = docGen;
+        let fr = null;
+        try { fr = await acResponse(A.doc); } catch (e) { console.warn(e); }
+        if (fr && gen > A.freqGen) { A.freq = fr; A.freqGen = gen; drawPlots(); }
+      } while (quick.again);
+    } finally { quick.busy = false; }
+    updateOverlay();
+  }
+  const liveOn = () => A.hasRun && $('#live').checked;
+  // after a knob or value change: quick .ac now, the full run once things settle
+  function rerunSoon(delay) {
+    docGen++;
+    if (!liveOn()) return;
+    quickFreq();
+    clearTimeout(liveT); liveT = setTimeout(run, delay);
+  }
+
+  // ---------------- "What does this knob do?" ----------------
+  // The response with one knob at 0 / 50 / 100% (switches: A / B), the other knobs as set.
+  // 3 .ac runs, cached until anything but that knob changes. A.ovSel: '' off, 'last' = the
+  // selected knob or else the one moved last, or a part id.
+  A.ovSel = ''; A.ov = null; A.lastKnob = null;
+  const ov = { busy: false, again: false };
+  const knobParts = () => A.doc.parts.filter((p) => W.PARTS[p.type].knob);
+  // A.ovPedal: the pedal view's graph is open and wants the knob in use, whatever the workbench menu says
+  A.ovPedal = false;
+  function overlayKnob() {
+    const sel = A.ovSel || (A.ovPedal ? 'last' : '');
+    if (!sel) return null;
+    const ks = knobParts();
+    if (sel !== 'last') return ks.find((p) => p.id === sel) || null;
+    return ks.find((p) => A.sel.has(p.id)) || ks.find((p) => p.id === A.lastKnob) || ks[0] || null;
+  }
+  function overlayKey(k) {
+    return JSON.stringify([k.id, A.doc.power, A.doc.customPower, A.doc.wires, A.doc.parts.map((p) => (p.id === k.id ? { ...p, props: { ...p.props, pos: null } } : p))]);
+  }
+  async function updateOverlay() {
+    if (ov.busy) { ov.again = true; return; }
+    const k = overlayKnob();
+    if (!k) { if (A.ov) { A.ov = null; drawPlots(); } return; }
+    const key = overlayKey(k);
+    if (A.ov && A.ov.key === key) return; // already drawn for this circuit
+    ov.busy = true;
+    try {
+      const positions = k.type === 'pot' ? [0, 0.5, 1] : ['A', 'B'];
+      const curves = [];
+      for (const pos of positions) {
+        if (quick.busy) break; // a knob is moving: let its quick run go first, then start over
+        const doc = JSON.parse(JSON.stringify(A.doc, (n, v) => (n === 'trace' ? undefined : v)));
+        doc.parts.find((p) => p.id === k.id).props.pos = pos;
+        const fr = await acResponse(doc);
+        if (overlayKnob() !== k || overlayKey(k) !== key) break; // changed meanwhile
+        if (!fr) { curves.length = 0; break; }
+        curves.push({ ...fr, pos, label: typeof pos === 'number' ? Math.round(pos * 100) + '%' : pos });
+      }
+      if (curves.length === positions.length) A.ov = { key, id: k.id, name: k.props.knobName || k.name, curves };
+      else if (!quick.busy && overlayKnob() === k && overlayKey(k) === key) A.ov = null; // could not be simulated
+      else ov.again = true;
+      drawPlots();
+    } finally { ov.busy = false; }
+    if (ov.again) { ov.again = false; if (!quick.busy) updateOverlay(); }
+  }
+  // keep the knob list in the graph's "What does this knob do?" menu up to date
+  let knobListSig = '';
+  function fillKnobMenu() {
+    const sel = $('#freq-knob');
+    if (!sel) return;
+    const ks = knobParts();
+    const sig = ks.map((p) => p.id + ':' + (p.props.knobName || p.name)).join('|') + '#' + A.ovSel;
+    if (sig === knobListSig) return;
+    knobListSig = sig;
+    if (A.ovSel && A.ovSel !== 'last' && !ks.some((p) => p.id === A.ovSel)) A.ovSel = '';
+    sel.innerHTML = `<option value="">What a knob does: off</option>` + (ks.length ? `<option value="last">Knob: the one in use</option>` : '') +
+      ks.map((p) => `<option value="${W.esc(p.id)}">Knob: ${W.esc(p.props.knobName || p.name)}</option>`).join('');
+    sel.value = A.ovSel;
+    sel.disabled = !ks.length;
   }
 
   // ---------------- view transform ----------------
@@ -277,6 +388,7 @@
       }
     }
     $('#l-volts').innerHTML = vs;
+    renderClip();
     renderOverlay();
     $('#grid-rect').style.display = A.hideGrid ? 'none' : '';
     const t = doc.trace;
@@ -286,6 +398,66 @@
     if (ps.value !== doc.power) ps.value = doc.power;
     $('#custom-power').hidden = doc.power !== 'Custom';
     $('#custom-power').value = doc.customPower || '';
+  }
+
+  // ---------------- "Where is it clipping?" ----------------
+  // After a Run every op-amp, transistor, tube, OTA and diode gets an outline and a small badge:
+  // ok (green, tick), near (amber, !), clip (red, cross), by design (blue, ~: clipping diodes,
+  // comparators/LFOs, JFETs used as resistors). Shape and symbol differ too, not just colour.
+  const CLIP_LOOK = {
+    ok: { sym: '✓', label: 'Inside its limits' },
+    near: { sym: '!', label: 'Close to its limits' },
+    clip: { sym: '✕', label: 'Clipping' },
+    design: { sym: '~', label: 'Clipping by design' },
+  };
+  const clipKind = (c) => (c.role === 'supply' ? 'ok' : c.byDesign && c.status !== 'ok' ? 'design' : c.status);
+  const clipOn = () => !!(A.showClip && A.clipRep);
+  const clipFor = (id) => (clipOn() && A.clipRep.byId[id]) || null;
+  const clipT = (t) => (A.clipRep && t != null ? ((t - A.clipRep.window[0]) * 1000).toFixed(1) + ' ms' : '');
+  function renderClip() {
+    let s = '';
+    if (clipOn()) {
+      for (const p of A.doc.parts) {
+        const c = A.clipRep.byId[p.id];
+        if (!c) continue;
+        const k = clipKind(c), b = partBox(p);
+        const x0 = b[0] - 4, y0 = b[1] - 4, x1 = b[2] + 4, y1 = b[3] + 4;
+        s += `<g class="clipmark ${k}" data-clip="${W.esc(p.id)}"><rect class="cm-box" x="${x0}" y="${y0}" width="${x1 - x0}" height="${y1 - y0}" rx="4"/>` +
+          `<circle class="cm-badge" cx="${x1}" cy="${y0}" r="5"/><text class="cm-sym" x="${x1}" y="${y0 + 2.3}" text-anchor="middle">${CLIP_LOOK[k].sym}</text></g>`;
+      }
+    }
+    const layer = $('#l-clip');
+    layer.innerHTML = s;
+    layer.classList.toggle('stale', !!A.clipStale);
+    $('#clip-legend').hidden = !clipOn();
+    renderClipBar();
+  }
+  function renderClipBar() {
+    const bar = $('#clip-bar'), r = A.clipRep;
+    const btn = $('#clip-toggle');
+    btn.setAttribute('aria-pressed', A.showClip ? 'true' : 'false');
+    btn.disabled = !r;
+    const txt = $('#clip-sum');
+    if (!r) { bar.dataset.state = ''; txt.textContent = A.hasRun ? '' : 'Run to see where it clips.'; txt.title = ''; return; }
+    const f = r.firstFault;
+    // "IC2 clips first, at 3.1 ms (…)": the time is into the waveform shown below
+    let sum = r.summary;
+    if (f && f.firstClipTime != null) {
+      const k = `${f.name} clips first`;
+      sum = sum.startsWith(k) ? `${k}, at ${clipT(f.firstClipTime)}` + sum.slice(k.length) : `${k}, at ${clipT(f.firstClipTime)}. ${sum}`;
+    }
+    bar.dataset.state = f ? 'clip' : r.parts.some((c) => c.status === 'near' && !c.byDesign && c.role !== 'supply') ? 'near' : 'ok';
+    const near = r.parts.filter((c) => c.status === 'near' && !c.byDesign && c.role !== 'supply');
+    if (near.length && !/closest to its limits/.test(sum)) sum += ` Close to ${near.length > 1 ? 'their' : 'its'} limits: ${near.map((c) => c.name).join(', ')}.`;
+    const full = sum + (A.clipStale ? (liveOn() ? ' (from before your last change; updating…)' : ' (from before your last change: press Run to update)') : '');
+    txt.textContent = full;
+    txt.title = full;
+  }
+  // the time the first part clips, marked on the waveform
+  function clipMarker() {
+    const r = A.clipRep;
+    if (!clipOn() || A.clipStale || !r.firstFault || r.firstFault.firstClipTime == null) return null;
+    return { t: r.firstFault.firstClipTime - r.window[0], label: r.firstFault.name + ' clips' };
   }
 
   function renderOverlay() {
@@ -760,6 +932,16 @@
     const tp = e.target.closest('.part');
     const hid = tp ? tp.dataset.id : null;
     if (hid !== A.hover) { A.hover = hid; }
+    const cr = hid && A.mode === 'select' ? clipFor(hid) : null;
+    if (!net && cr) {
+      const k = clipKind(cr), p = partById(hid);
+      tip.innerHTML = `<b>${W.esc(p ? p.name : hid)}</b> <span class="clip-tag ${k}">${CLIP_LOOK[k].sym} ${CLIP_LOOK[k].label}</span><br>${W.esc(cr.detail)}`;
+      const r = svg.getBoundingClientRect();
+      tip.style.left = e.clientX - r.left + 14 + 'px';
+      tip.style.top = e.clientY - r.top + 14 + 'px';
+      tip.hidden = false;
+      return;
+    }
     if (!net || A.mode !== 'select') { tip.hidden = true; return; }
     let t = '';
     if (pin) t += `<b>${W.esc(pin.part.name)}</b> ${W.esc(pin.pin.label || '')}<br>`;
@@ -810,6 +992,9 @@
     const ps = selParts();
     const ws = A.doc.wires.filter((w) => A.sel.has(w.id));
     const R = A.results && !A.stale ? A.results : null;
+    // "What does this knob do?" follows the knob you select or move
+    if (ps.length === 1 && W.PARTS[ps[0].type].knob) A.lastKnob = ps[0].id;
+    if (A.ovSel === 'last') { const k = overlayKnob(); if (k && (!A.ov || A.ov.id !== k.id)) { drawPlots(); updateOverlay(); } }
     if (ps.length === 1 && ws.length === 0) {
       const p = ps[0], d = W.PARTS[p.type];
       let s = `<h3>${d.noName ? d.label : W.esc(p.name)} <span class="muted">${d.noName ? '' : d.label}</span></h3>`;
@@ -834,6 +1019,11 @@
         s += field(pr.label, input);
       }
       s += `<div class="row-btns"><button data-cmd="rotate">Rotate <kbd>R</kbd></button><button data-cmd="flipH">Flip <kbd>H</kbd></button><button data-cmd="delete" class="danger">Delete</button></div>`;
+      const cr = A.clipRep && A.clipRep.byId[p.id];
+      if (cr) {
+        const k = clipKind(cr);
+        s += `<h4>On the test note</h4><p class="clip-detail"><span class="clip-tag ${k}">${CLIP_LOOK[k].sym} ${CLIP_LOOK[k].label}</span>${A.clipStale ? ' <span class="muted small">(before your last change)</span>' : ''}<br>${W.esc(cr.detail)}${k === 'clip' && cr.firstClipTime != null ? ` <span class="muted">First at ${clipT(cr.firstClipTime)}.</span>` : ''}</p>`;
+      }
       if (R && R.partInfo[p.id]) {
         const info = R.partInfo[p.id];
         s += '<h4>Measured</h4><table class="meas">';
@@ -881,17 +1071,21 @@
         if (first) { checkpoint(); first = false; }
         if (p.type === 'pot') { p.props.pos = el.value / 100; el.nextElementSibling.textContent = el.value + '%'; }
         else p.props.pos = el.value;
-        knobChanged();
+        knobChanged(p.id);
       });
     });
   }
   // knob drags re-run quickly without rebuilding the panel (so the slider keeps focus)
-  function knobChanged() {
+  // the response graph follows at once from a quick .ac; the full run waits until the knob rests
+  function knobChanged(id) {
     A.stale = true;
+    if (A.clipRep) A.clipStale = true; // the marks stay (faded) until the next run lands
+    if (id) A.lastKnob = id;
     if (W.audioCircuitChanged) W.audioCircuitChanged();
     render();
     try { localStorage.setItem(STORE, JSON.stringify(A.doc)); } catch {}
-    if (A.hasRun && $('#live').checked) { clearTimeout(liveT); liveT = setTimeout(run, 30); }
+    rerunSoon(300);
+    if (liveOn()) drawPlots(); // shows the waveform as "updating"
   }
   const field = (label, input) => `<label class="field"><span>${W.esc(label)}</span>${input}</label>`;
   function bindProps(p) {
@@ -910,7 +1104,7 @@
           if (first) { checkpoint(); first = false; }
           p.props[k] = el.value / 100;
           el.nextElementSibling.textContent = el.value + '%';
-          knobChanged();
+          knobChanged(p.id);
         });
         el.addEventListener('change', () => renderProps());
         return;
@@ -926,12 +1120,25 @@
 
   // ---------------- graphs ----------------
   A.snapsF = []; A.snapsW = []; A.freqHover = null;
-  const freqOpts = () => ({ scale: $('#freq-scale').value, center0: $('#freq-center').checked, msg: A.plotMsg });
-  const waveOpts = () => ({ showInput: $('#wave-input').checked, msg: A.plotMsg });
+  const freqOpts = () => {
+    const o = { scale: $('#freq-scale').value, center0: $('#freq-center').checked, msg: A.plotMsg };
+    const k = overlayKnob();
+    if (A.ov && A.freq && k && A.ov.id === k.id) {
+      o.overlay = { name: A.ov.name, curves: A.ov.curves, now: k.type === 'pot' ? Math.round(k.props.pos * 100) + '%' : k.props.pos };
+    }
+    return o;
+  };
+  const waveOpts = () => ({ showInput: $('#wave-input').checked, msg: A.plotMsg, marker: clipMarker() });
+  // other views drawing the same results (the pedal view's tone graph) hook in here
+  A.plotHooks = new Set();
   function drawPlots() {
+    for (const f of A.plotHooks) try { f(); } catch (e) { console.error(e); }
     if ($('#plots').hidden) return;
     W.drawFreq($('#freq'), A.freq, A.snapsF, freqOpts(), A.freqHover);
     W.drawWave($('#wave'), A.wave, A.snapsW, waveOpts());
+    // while a knob moves the response is already new; the waveform catches up when the full run is done
+    const waiting = A.stale && liveOn() && !!A.wave;
+    $('#wave').classList.toggle('stale', waiting);
     const fr = $('#freq-read'), wr = $('#wave-read');
     if (A.freq) {
       let mi = 0; A.freq.db.forEach((d, i) => { if (d > A.freq.db[mi]) mi = i; });
@@ -941,7 +1148,7 @@
     if (A.wave) {
       const pp = (a) => Math.max(...a) - Math.min(...a);
       const o = pp(A.wave.out), i = pp(A.wave.inp);
-      wr.textContent = `${W.formatValue(A.wave.f0, 'Hz')} note · out ${W.formatVolts(o)} p-p · ${(20 * Math.log10(o / Math.max(i, 1e-9))).toFixed(1)} dB vs input`;
+      wr.textContent = waiting ? 'updating…' : `${W.formatValue(A.wave.f0, 'Hz')} note · out ${W.formatVolts(o)} p-p · ${(20 * Math.log10(o / Math.max(i, 1e-9))).toFixed(1)} dB vs input`;
     } else wr.textContent = '';
   }
   W.drawPlots = drawPlots;
@@ -959,6 +1166,13 @@
   $('#freq').addEventListener('mousemove', (e) => { A.freqHover = e.offsetX; W.drawFreq($('#freq'), A.freq, A.snapsF, freqOpts(), A.freqHover); });
   $('#freq').addEventListener('mouseleave', () => { A.freqHover = null; drawPlots(); });
   ['#freq-scale', '#freq-center', '#wave-input'].forEach((s) => $(s).addEventListener('change', drawPlots));
+  $('#freq-knob').addEventListener('change', (e) => {
+    A.ovSel = e.target.value; knobListSig = '';
+    fillKnobMenu();
+    A.ov = null; drawPlots();
+    if (A.ovSel && !A.freq && !liveOn()) status('Press Run to see what the knob does.');
+    else updateOverlay();
+  });
   new ResizeObserver(() => drawPlots()).observe($('#plots'));
 
   // ---------------- calculators ----------------
@@ -1002,7 +1216,7 @@
   function loadDoc(doc, opts = {}) {
     A.doc = Object.assign(blankDoc(), doc);
     if (!A.doc.nextId) A.doc.nextId = A.doc.parts.length + A.doc.wires.length + 1;
-    A.sel.clear(); A.results = null; A.stale = true;
+    A.sel.clear(); A.results = null; A.stale = true; A.clipRep = null;
     if (!opts.keepUndo) { A.undo = []; A.redo = []; }
     changed({ noRun: true });
     fit();
@@ -1073,13 +1287,22 @@
     applyView();
   };
   // used by the pedal view: set a pot position (0..1) or a switch position
-  A.setKnob = (id, val) => { const p = partById(id); if (!p) return; p.props.pos = val; knobChanged(); if (!A.sel.size) renderProps(); };
+  A.setKnob = (id, val) => { const p = partById(id); if (!p) return; p.props.pos = val; knobChanged(id); if (!A.sel.size) renderProps(); };
   A.runNow = () => run();
+  // the pedal view's tone graph: the response (with the knob overlay) as on the workbench
+  A.freqView = () => {
+    const k = overlayKnob(), o = { scale: 'auto' };
+    if (A.ov && A.freq && k && A.ov.id === k.id) o.overlay = { name: A.ov.name, curves: A.ov.curves, now: k.type === 'pot' ? Math.round(k.props.pos * 100) + '%' : k.props.pos };
+    return { freq: A.freq, opts: o };
+  };
+  // redraw the response for the current knobs now, even with Live off (quick .ac, then the knob overlay)
+  A.freqNow = () => { if (!liveOn()) { docGen++; quickFreq(); } else updateOverlay(); };
+  A.setOverlayPedal = (on) => { A.ovPedal = !!on; updateOverlay(); drawPlots(); };
   // tutorials: show a partly built circuit with the newest parts selected
   A.tutorialShow = (doc, addedIds) => {
     A.doc = Object.assign(blankDoc(), JSON.parse(JSON.stringify(doc)));
     A.doc.nextId = 1 + Math.max(0, ...A.doc.parts.map((p) => +String(p.id).slice(1) || 0), ...A.doc.wires.map((w) => +String(w.id).slice(1) || 0));
-    A.sel = new Set(addedIds); A.results = null; A.stale = true; A.undo = []; A.redo = [];
+    A.sel = new Set(addedIds); A.results = null; A.stale = true; A.clipRep = null; A.undo = []; A.redo = [];
     changed({ noRun: true });
     fit();
     if (A.hasRun && $('#live').checked) run();
@@ -1178,6 +1401,12 @@
     zoomIn: () => { const r = svg.getBoundingClientRect(); zoomAt(1.25, r.width / 2, r.height / 2); },
     zoomOut: () => { const r = svg.getBoundingClientRect(); zoomAt(0.8, r.width / 2, r.height / 2); },
     toggleVolts: () => { A.showVolts = !A.showVolts; render(); },
+    toggleClip: () => {
+      A.showClip = !A.showClip;
+      try { localStorage.setItem('wamplame.showClip', A.showClip ? '1' : '0'); } catch {}
+      render(); drawPlots();
+      if (A.showClip && !A.clipRep) status(A.hasRun ? 'Add a Guitar input and an Output, then Run, to see where it clips.' : 'Press Run to see where it clips.');
+    },
     toggleGrid: () => { A.hideGrid = !A.hideGrid; render(); },
     theme: () => {
       const cur = document.documentElement.dataset.theme || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
@@ -1436,6 +1665,7 @@
 
   // ---------------- start ----------------
   try { const t = localStorage.getItem('wamplame.theme'); if (t) document.documentElement.dataset.theme = t; } catch {}
+  try { A.showClip = localStorage.getItem('wamplame.showClip') !== '0'; } catch {}
   A.doc = blankDoc();
   renderPalette();
   W.audioInit();

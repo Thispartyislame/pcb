@@ -34,7 +34,7 @@
       const cx = W0 / 2 + (c - (n - 1) / 2) * (W0 / (n + 0.4)), cy = 72 + r * (kr * 2 + 30);
       const v = +p.props.pos;
       const kn = W.esc(p.props.knobName || p.name);
-      s += `<g class="pedal-knob${interactive ? ' live' : ''}" data-knob="${p.id}" transform="translate(${cx} ${cy})"${interactive ? ` tabindex="0" role="slider" aria-label="${kn}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(v * 100)}"` : ''}>
+      s += `<g class="pedal-knob${interactive ? ' live' : ''}" data-knob="${p.id}" transform="translate(${cx} ${cy})"${interactive ? ` tabindex="0" role="slider" aria-label="${kn}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(v * 100)}"` : ''}>${interactive ? `<title>${kn}: drag up or down, scroll, or use the arrow keys</title>` : ''}
         <circle r="${kr + 4}" fill="rgba(0,0,0,.18)"/><circle r="${kr}" fill="url(#${u}k)" stroke="#000" stroke-width="1"/>
         <line x1="0" y1="${-kr + 3}" x2="0" y2="${-kr * 0.35}" stroke="#fff" stroke-width="2.6" stroke-linecap="round" transform="rotate(${ang(v)})" class="knob-ptr"/>
         <text y="${kr + 13}" text-anchor="middle" class="pedal-txt">${W.esc((p.props.knobName || p.name).toUpperCase())}</text></g>`;
@@ -148,6 +148,8 @@
   function syncCover() {
     const open = ['#home', '#pedalview'].some((s) => { const e = $(s); return e && !e.hidden; });
     for (const s of ['header.top', 'main', 'footer.status']) { const e = $(s); if (e) e.inert = open; }
+    const pv = $('#pedalview');
+    if (pvUi.open && (!pv || pv.hidden)) pvClose();
   }
   addEventListener('keydown', (e) => {
     if (e.key !== 'Escape' || !$('#modal').hidden) return;
@@ -158,33 +160,41 @@
   new MutationObserver(syncCover).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['hidden'] });
 
   // ---------------- pedal view ----------------
-  // Playback: the guitar loop starts straight away (bypassed) while the circuit is simulated in the
-  // background; the pedal's sound crossfades in at the same point of the loop when it's ready.
-  // Knob changes re-simulate in the background (quick 24 kHz first, then full quality) while the
-  // current sound keeps playing. Every render is cached, so settings you've heard swap instantly.
-  const P = { on: true, playing: null, cache: new Map(), dryCache: new Map(), job: null, timer: 0 };
-  const CLIP_SECS = 4;
-  // the whole circuit is in the key (values, wiring, supply), so any change re-renders instead of replaying old audio
-  const dryKeyOf = () => JSON.stringify({ clip: $('#pv-src').value, amp: $('#pv-amp').value, lvl: $('#pv-level').value, f: $('#pv-src').value === 'file' ? AI().S.fileName : '', room: !!($('#au-room') && $('#au-room').checked) });
-  const keyOf = () => { const d = W.app.doc; return JSON.stringify({ parts: d.parts.map((p) => [p.type, p.x, p.y, p.rot, p.flip, p.props]), wires: d.wires, pw: d.power, cp: d.customPower, dry: dryKeyOf() }); };
+  // Playback (see "pedal view playback" below): Play renders the circuit first and starts the
+  // pedal's sound when it is ready (a quick 24 kHz pass, then 48 kHz swapped in seamlessly at the
+  // same point of the loop). With the footswitch off you hear the guitar straight into the amp.
+  // Knob changes re-render while the previous setting keeps playing; every render is cached, and
+  // while you listen the settings next to the current one are rendered in the background.
+  const P = { on: true, playing: null, cache: new Map(), srcCache: new Map(), dryCache: new Map(), job: null, bg: null, bgTimer: 0, timer: 0, tok: 0,
+    subs: new Set(), st: { phase: 'idle', progress: 0, etaSeconds: null, quality: null, hearing: 'none', prefetch: null }, speed: {}, bytes: 0, prefetchOn: true };
   function pedal() {
     let el = $('#pedalview');
     if (!el) { el = document.createElement('section'); el.id = 'pedalview'; el.className = 'pedalview'; document.body.appendChild(el); }
     const amps = AI().BUILTIN_AMPS;
     el.innerHTML = `<div class="pv-top"><button data-pv="home">← Home</button><b>${W.esc(W.app.doc.name)}</b><span class="spacer"></span><button data-pv="inside" title="Open this circuit on the workbench to see and change every part">🔍 Look inside</button></div>
       <div class="pv-body">
-        <div class="pv-pedal" id="pv-pedal"></div>
+        <div class="pv-left"><div class="pv-pedal" id="pv-pedal"></div>
+          <details class="pv-graph" id="pv-graph">
+            <summary>Tone graph <span class="muted small">(updates as you turn a knob)</span></summary>
+            <div class="pv-graph-cv"><canvas id="pv-fr" aria-label="Frequency response of the pedal"></canvas></div>
+            <label class="chk"><input type="checkbox" id="pv-ov" checked> Also show the knob you turned at 0, 50 and 100%</label>
+          </details>
+        </div>
         <div class="pv-ctrl">
           <p class="pv-help">${W.app.doc.parts.some((p) => ['pot', 'spdt', 'spst'].includes(p.type)) ? 'Drag a knob up or down (or scroll on it). ' : 'This pedal has no knobs: it does one thing, always the same way. '}Click the footswitch to turn the pedal on and off while it plays.</p>
           <label class="field"><span>Guitar</span><select id="pv-src">${W.CLIPS.map((c) => `<option value="${c.id}">${W.esc(c.name)}</option>`).join('')}${AI().S.file ? `<option value="file">${W.esc(AI().S.fileName || 'Your recording')}</option>` : ''}</select></label>
           <label class="field"><span>How hard you play</span><select id="pv-level"><option value="0.1">Gently</option><option value="0.3" selected>Normally</option><option value="1">Hard, hot pickups</option></select></label>
           <label class="field"><span>Amp</span><select id="pv-amp">${Object.entries(amps).map(([k, a]) => `<option value="${k}"${k === 'clean' ? ' selected' : ''}>${a.name}</option>`).join('')}</select></label>
+          ${W.cabControl.html('pv')}
           <button id="pv-play" class="pv-play">▶ Play</button>
-          <div class="pv-prog" hidden><div id="pv-bar"></div></div>
-          <p id="pv-status" class="pv-status small" aria-live="polite"></p>
+          <div id="pv-load" class="pv-load" hidden>
+            <div class="pv-load-row"><span id="pv-load-text"></span><span id="pv-load-eta" class="pv-load-eta"></span></div>
+            <div class="pv-load-track" role="progressbar" aria-label="Simulating the pedal" aria-valuemin="0" aria-valuemax="100"><div id="pv-load-bar"></div></div>
+          </div>
           <p id="pv-msg" class="pv-msg"></p>
+          <p id="pv-hint" class="pv-hint small" hidden></p>
           <button id="pv-guitar" class="pv-guitar">🎸 Play it with my own guitar</button>
-          <p class="note">The sound comes from simulating every part of the real circuit, which takes a few seconds for each knob setting. You'll hear the guitar straight away while it works; turn the knobs while it plays and the new sound fades in when it's ready. Settings you've heard before switch instantly.</p>
+          <p class="note">Each new setting is simulated first (a few seconds); the pedal starts playing when it's ready, and settings next to the one you're on are prepared while you listen.</p>
         </div>
       </div>`;
     // some pedals sound best with a particular clip (octave-up: single notes)
@@ -202,7 +212,107 @@
     $('#pv-play').onclick = () => (P.playing ? stop(true) : play());
     $('#pv-guitar').onclick = () => { stop(true); W.openGuitar(); };
     for (const id of ['#pv-src', '#pv-amp', '#pv-level']) $(id).onchange = () => { if (P.playing) { stop(true); play(); } };
+    pvOpen();
   }
+
+  // ---- pedal view interface: loading bar, cabinet, tone graph ----
+  const pvUi = { open: false, unsub: [] };
+  const fmtEta = (s) => (s == null || !isFinite(s) ? '' : s < 1.5 ? 'about 1 s' : s < 60 ? `about ${Math.round(s)} s` : `about ${Math.round(s / 60)} min`);
+  function pvState(st) {
+    const box = $('#pv-load'); if (!box) return;
+    const pct = Math.round((st.progress || 0) * 100);
+    const busy = st.phase === 'rendering' || st.phase === 'upgrading';
+    let text = '', kind = '';
+    if (busy && st.hearing === 'none') { text = `Simulating your pedal… ${pct}%`; kind = 'wait'; }
+    else if (st.phase === 'rendering' && st.hearing === 'previous') { text = `Playing the previous setting while the new one renders… ${pct}%`; kind = 'prev'; }
+    else if (st.phase === 'rendering' && st.hearing === 'bypass') { text = `Pedal off: you hear the guitar. Simulating the pedal… ${pct}%`; kind = 'prev'; }
+    else if (st.phase === 'rendering') { text = `Simulating this setting… ${pct}%`; kind = 'prev'; }
+    else if (st.phase === 'upgrading') { text = `Quick preview playing; full quality on its way… ${pct}%`; kind = 'quiet'; }
+    box.hidden = !text;
+    box.dataset.kind = kind;
+    if (text) {
+      $('#pv-load-text').textContent = text;
+      $('#pv-load-eta').textContent = fmtEta(st.etaSeconds);
+      $('#pv-load-bar').style.width = pct + '%';
+      box.querySelector('[role=progressbar]').setAttribute('aria-valuenow', pct);
+    }
+    // the silent first wait: the loading line says it all
+    const ctrl = box.closest('.pv-ctrl'); if (ctrl) ctrl.classList.toggle('pv-waiting', kind === 'wait');
+    // background pre-rendering: a quiet line (errors are shown in #pv-msg by the playback engine)
+    const hint = $('#pv-hint');
+    if (hint) {
+      const pf = !busy && st.phase === 'playing' && st.prefetch && st.prefetch.total ? st.prefetch : null;
+      hint.hidden = !pf;
+      hint.textContent = pf ? `Getting nearby knob settings ready (${pf.done} of ${pf.total}) so they switch instantly…` : '';
+    }
+  }
+  // a knob moved: redraw the tone graph straight away (a quick .ac), even with Live off
+  function graphNow() { const d = $('#pv-graph'); if (d && d.open && W.app.freqNow) W.app.freqNow(); }
+  function pvGraph() {
+    const c = $('#pv-fr'), d = $('#pv-graph');
+    if (!c || !d || !d.open || !W.app || !W.app.freqView) return;
+    const v = W.app.freqView();
+    W.drawFreq(c, v.freq, [], $('#pv-ov').checked ? v.opts : { scale: 'auto' });
+  }
+  function pvOpen() {
+    pvClose();
+    pvUi.open = true;
+    if (W.pedalPlayback) pvUi.unsub.push(W.pedalPlayback.onState(pvState));
+    pvUi.unsub.push(W.cabControl.bind('pv', (t, bad) => { const m = $('#pv-msg'); if (m) { m.textContent = t; m.classList.toggle('bad', !!bad); } }));
+    const d = $('#pv-graph');
+    // open on roomy screens, folded on phones
+    let pref = null; try { pref = localStorage.getItem('wamplame.pvGraph'); } catch {}
+    d.open = pref ? pref === '1' : innerWidth > 700;
+    try { $('#pv-ov').checked = localStorage.getItem('wamplame.pvOverlay') !== '0'; } catch {}
+    const ovOn = () => W.app.setOverlayPedal && W.app.setOverlayPedal(d.open && $('#pv-ov').checked);
+    d.addEventListener('toggle', () => { try { localStorage.setItem('wamplame.pvGraph', d.open ? '1' : '0'); } catch {} ovOn(); if (d.open) { if (!W.app.freq) W.app.freqNow(); requestAnimationFrame(pvGraph); } });
+    $('#pv-ov').addEventListener('change', () => { try { localStorage.setItem('wamplame.pvOverlay', $('#pv-ov').checked ? '1' : '0'); } catch {} ovOn(); pvGraph(); });
+    W.app.plotHooks.add(pvGraph);
+    pvUi.unsub.push(() => W.app.plotHooks.delete(pvGraph));
+    const ro = new ResizeObserver(() => pvGraph()); ro.observe($('#pv-graph'));
+    pvUi.unsub.push(() => ro.disconnect());
+    ovOn();
+    if (d.open && !W.app.freq) W.app.freqNow();
+    requestAnimationFrame(pvGraph);
+  }
+  function pvClose() {
+    for (const u of pvUi.unsub.splice(0)) try { u(); } catch {}
+    if (pvUi.open && W.app && W.app.setOverlayPedal) W.app.setOverlayPedal(false);
+    pvUi.open = false;
+  }
+
+  // the speaker cabinet choice (the same control in Hear it, the pedal view and Compare): the
+  // built-in designed cabinet, or the user's impulse-response .wav (W.cab, js/audio.js)
+  W.cabControl = {
+    html: (pf) => `<div class="field au-cabsel"><span>Cabinet</span><div class="au-file"><select id="${pf}-cabsel" aria-label="Speaker cabinet"><option value="builtin">Built-in (designed)</option><option value="file">Your IR file…</option></select><button id="${pf}-ir-btn">Load .wav</button></div>
+      <span id="${pf}-ir-name" class="muted small"></span></div><input type="file" id="${pf}-ir" accept=".wav,.wave,audio/wav,audio/x-wav,audio/*" hidden>`,
+    // wire it up; say(text, bad) shows messages. Returns an unsubscribe function.
+    bind(pf, say) {
+      const sel = $(`#${pf}-cabsel`), btn = $(`#${pf}-ir-btn`), inp = $(`#${pf}-ir`), name = $(`#${pf}-ir-name`);
+      if (!sel || !W.cab) return () => {};
+      const show = () => {
+        const c = W.cab.get();
+        sel.value = c.kind;
+        name.textContent = c.file ? (c.kind === 'file' ? 'Using ' : 'Loaded: ') + c.file + (c.note ? ` (${c.note})` : '') + (c.saved ? '' : ' (too big to remember for next time)') : '';
+      };
+      show();
+      sel.addEventListener('change', () => {
+        if (sel.value === 'file' && !W.cab.hasFile()) { sel.value = 'builtin'; inp.click(); return; }
+        W.cab.use(sel.value);
+      });
+      btn.addEventListener('click', () => inp.click());
+      inp.addEventListener('change', async (e) => {
+        const f = e.target.files[0]; if (!f) return;
+        e.target.value = '';
+        try {
+          say('Reading ' + f.name + '…');
+          const c = await W.cab.loadFile(f);
+          say(`Cabinet "${c.name}" loaded (${Math.round(c.seconds * 1000)} ms${c.note ? ', ' + c.note : ''}). It is used everywhere the cabinet is: Hear it, the pedal view, Compare and live play.`);
+        } catch (err) { say("That cabinet file couldn't be used: " + err.message, true); }
+      });
+      return W.cab.onChange(show);
+    },
+  };
   W.showPedal = pedal;
   W.__pvCache = () => P.cache; // test hook
   function drawPedal() {
@@ -211,7 +321,7 @@
     // knobs: drag vertically or scroll
     box.querySelectorAll('[data-knob]').forEach((g) => {
       const id = g.dataset.knob;
-      const set = (v) => { v = Math.max(0, Math.min(1, v)); W.app.setKnob(id, v); g.querySelector('.knob-ptr').setAttribute('transform', `rotate(${ang(v)})`); onKnob(); };
+      const set = (v) => { v = Math.max(0, Math.min(1, v)); W.app.setKnob(id, v); g.querySelector('.knob-ptr').setAttribute('transform', `rotate(${ang(v)})`); onKnob(); graphNow(); };
       g.addEventListener('pointerdown', (e) => {
         e.preventDefault(); g.setPointerCapture(e.pointerId);
         const p0 = W.app.doc.parts.find((p) => p.id === id), y0 = e.clientY, v0 = +p0.props.pos;
@@ -229,89 +339,172 @@
     box.querySelectorAll('[data-switch]').forEach((g) => g.addEventListener('click', () => {
       const p = W.app.doc.parts.find((q) => q.id === g.dataset.switch);
       W.app.setKnob(p.id, p.type === 'spdt' ? (p.props.pos === 'A' ? 'B' : 'A') : (p.props.pos === 'Closed' ? 'Open' : 'Closed'));
-      drawPedal(); onKnob();
+      drawPedal(); onKnob(); graphNow();
     }));
     // Enter or Space presses a focused switch or the footswitch, like a click
     box.querySelectorAll('[data-switch], [data-foot]').forEach((g) => g.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); g.dispatchEvent(new MouseEvent('click', { bubbles: true })); } }));
     const foot = box.querySelector('[data-foot]');
     foot.addEventListener('click', () => { const hadFocus = document.activeElement === foot; P.on = !P.on; setGains(); drawPedal(); if (hadFocus) { const f = $('#pv-pedal [data-foot]'); if (f) f.focus(); } msg(!P.on ? 'Pedal off (bypassed): you hear the guitar straight into the amp.' : P.playing && !P.playing.a ? 'Pedal on: its sound fades in as soon as the circuit is simulated.' : 'Pedal on.'); });
   }
-  function onKnob() {
-    // wait until the knob settles, then re-simulate in the background
-    clearTimeout(P.timer);
-    if (!P.playing) return;
-    const hit = P.cache.get(keyOf());
-    if (hit) { useWet(hit); settle(hit); return; }
-    status('Knob moved: working out the new sound…');
-    P.timer = setTimeout(update, 450);
-  }
+  // ---------------- pedal view playback ----------------
+  // Knob positions are rendered on 5% steps (what the wheel and arrow keys move by), so a setting
+  // reached twice, or one pre-rendered as a neighbour, is found in the cache.
+  const STEP = 0.05, CACHE_BYTES = 80e6, DEBOUNCE = 350;
+  const snap = (v) => Math.max(0, Math.min(1, Math.round(+v / STEP) * STEP));
+  const snapDoc = (doc) => { const d = JSON.parse(JSON.stringify(doc)); for (const p of d.parts) if (p.type === 'pot') p.props.pos = +snap(p.props.pos).toFixed(2); return d; };
+  // the loop: a short musical phrase of the chosen clip (a whole bar of the riff, two chords...)
+  const loopSecs = (id) => (id === 'file' ? 3 : (W.CLIPS.find((c) => c.id === id) || {}).loop || 3);
+  const srcKeyOf = () => JSON.stringify({ clip: $('#pv-src').value, lvl: $('#pv-level').value, f: $('#pv-src').value === 'file' ? AI().S.fileName : '' });
+  // everything after the circuit: amp, room, cabinet (designed or the user's IR file)
+  const ampKeyOf = () => JSON.stringify({ amp: $('#pv-amp').value, room: !!($('#au-room') && $('#au-room').checked), cab: W.cab ? W.cab.key() : '' });
+  // the whole circuit is in the key (values, wiring, supply), so any change re-renders instead of replaying old audio
+  const keyOfDoc = (d) => JSON.stringify({ parts: d.parts.map((p) => [p.type, p.x, p.y, p.rot, p.flip, p.type === 'pot' ? { ...p.props, pos: +snap(p.props.pos).toFixed(2) } : p.props]), wires: d.wires, pw: d.power, cp: d.customPower, src: srcKeyOf() });
+  const keyOf = () => keyOfDoc(W.app.doc);
+
   function msg(t, bad) { const m = $('#pv-msg'); if (m) { m.textContent = t; m.classList.toggle('bad', !!bad); } }
   function status(t) { const m = $('#pv-status'); if (m) m.textContent = t; }
   function progress(f) { const pr = $('.pv-prog'); if (!pr) return; pr.hidden = f == null; if (f != null) $('#pv-bar').style.width = Math.round(f * 100) + '%'; }
+  // loading state for the interface: W.pedalPlayback.onState(cb)
+  function emit(patch) {
+    Object.assign(P.st, patch);
+    const s = { ...P.st, prefetch: P.st.prefetch && { ...P.st.prefetch } };
+    for (const cb of P.subs) try { cb(s); } catch (e) { console.error(e); }
+  }
+  const hearing = () => { const pl = P.playing; if (!pl || pl.t0 == null) return 'none'; if (!P.on) return 'bypass'; if (!pl.a) return 'none'; return pl.wetKey === keyOf() ? 'pedal' : 'previous'; };
 
-  // the guitar clip, and the clip through the amp with no pedal (quick: no circuit simulation)
-  async function getDry() {
-    const k = dryKeyOf();
-    if (P.dryCache.has(k)) return P.dryCache.get(k);
-    const id = $('#pv-src').value;
-    let x = id === 'file' ? AI().normalize(AI().S.file.slice(0, R * 8)) : AI().makeClip(id).slice(0, R * CLIP_SECS);
+  // the guitar clip (the same take for every setting, so the cache compares like with like)
+  async function getSrc() {
+    const k = srcKeyOf();
+    if (P.srcCache.has(k)) return P.srcCache.get(k);
+    const id = $('#pv-src').value, n = Math.round(R * loopSecs(id));
+    let x = id === 'file' ? AI().normalize(AI().S.file.slice(0, n)) : AI().makeClip(id).slice(0, n);
     x = x.map((v) => v * +$('#pv-level').value);
-    const amp = $('#pv-amp').value;
-    const dry = await AI().runAmp(amp, x, 0, null, () => false);
-    const d = { x, dry, amp, norm: 0.1 / Math.max(1e-6, W.dsp.rms(dry)) };
+    const s = { x, key: k };
+    P.srcCache.set(k, s);
+    return s;
+  }
+  // the clip through the amp with no pedal (quick: no circuit simulation), for the footswitch
+  async function getDry() {
+    const src = await getSrc(), k = src.key + ampKeyOf();
+    if (P.dryCache.has(k)) return P.dryCache.get(k);
+    const dry = await AI().runAmp($('#pv-amp').value, src.x, 0, null, () => false);
+    const d = { x: src.x, dry, norm: 0.1 / Math.max(1e-6, W.dsp.rms(dry)) };
+    if (P.dryCache.size > 8) P.dryCache.delete(P.dryCache.keys().next().value);
     P.dryCache.set(k, d);
     return d;
   }
-
-  // after jumping to a cached sound: stop work on other settings, and finish this one if only the quick version exists
-  function settle(hit) {
-    if (P.job && P.job.key !== keyOf()) { P.job.cancel = true; P.job = null; progress(null); }
-    if (hit.q !== 'best') update();
+  // cache: circuit output per setting; the amp/cabinet is applied on use (about 40 ms), so changing
+  // the amp or cabinet doesn't need the circuit simulated again
+  const bytesOf = (e) => 4 * (e.out.length + (e.wet ? e.wet.length : 0));
+  function store(key, out, q) {
+    const old = P.cache.get(key);
+    if (old) { P.bytes -= bytesOf(old); P.cache.delete(key); }
+    const e = { key, out, q, wet: null, wetAmp: null, norm: 1 };
+    P.cache.set(key, e); P.bytes += bytesOf(e);
+    trim();
+    return e;
   }
+  function trim() {
+    // oldest first, but never what is playing or being worked on
+    for (const [k, e] of P.cache) {
+      if (P.bytes <= CACHE_BYTES || P.cache.size <= 2) break;
+      if ((P.playing && P.playing.wetKey === k) || (P.job && P.job.key === k)) continue;
+      P.bytes -= bytesOf(e); P.cache.delete(k);
+    }
+  }
+  function touch(e) { P.cache.delete(e.key); P.cache.set(e.key, e); } // most recently used goes last
+  async function wetOf(e) {
+    const ak = ampKeyOf();
+    if (e.wetAmp !== ak) {
+      const wet = await AI().runAmp($('#pv-amp').value, e.out, 0, null, () => false);
+      P.bytes -= bytesOf(e); e.wet = wet; e.wetAmp = ak; e.norm = 0.1 / Math.max(1e-6, W.dsp.rms(wet)); P.bytes += bytesOf(e);
+    }
+    return e;
+  }
+  const fitLen = (a, n) => { if (a.length === n) return a; const o = new Float32Array(n); o.set(a.subarray(0, n)); return o; };
+
   async function play() {
     const c = AI().ac(); if (c.state === 'suspended') await c.resume();
     stop(true);
     const tok = P.tok;
     $('#pv-play').textContent = '■ Stop';
-    const d = await getDry();
-    if (tok !== P.tok) return; // stopped (or Play pressed again) while the guitar loop was being prepared
+    let d;
+    try { d = await getDry(); } catch (e) { msg(e.message, true); stop(true); return; }
+    if (tok !== P.tok) return; // stopped (or Play pressed again) while the clip was being prepared
     const lim = c.createDynamicsCompressor(); lim.threshold.value = -3; lim.ratio.value = 20; lim.attack.value = 0.002; lim.release.value = 0.1; lim.connect(c.destination);
-    const b = loop(d.dry, lim, c.currentTime + 0.05);
-    P.playing = { b, a: null, lim, t0: b.t0, dur: d.dry.length / R, norm: d.norm, dryNorm: d.norm, wetKey: null };
-    setGains();
+    // nothing sounds until there is something to hear: the pedal (footswitch on) or the bypassed guitar (off)
+    P.playing = { a: null, b: null, lim, t0: null, dry: d, dur: d.x.length / R, norm: null, wetKey: null };
     const hit = P.cache.get(keyOf());
-    if (hit) { useWet(hit); settle(hit); return; }
-    msg(P.on ? 'Playing your guitar with the pedal bypassed while the circuit warms up…' : 'Playing with the pedal off. Click the footswitch to turn it on.');
+    if (hit) { await useEntry(hit); if (tok === P.tok) settle(hit); return; }
+    setGains();
+    msg(P.on ? 'Simulating the circuit… the pedal starts playing as soon as it is ready.' : 'Playing with the pedal off. Click the footswitch to turn it on.');
     update();
+  }
+  // start the loop clock (and the bypassed-guitar loop) if nothing has sounded yet
+  function ensureStarted() {
+    const pl = P.playing; if (!pl || pl.t0 != null) return;
+    pl.t0 = AI().ac().currentTime + 0.05;
+    pl.b = loop(pl.dry.dry, pl.lim, pl.t0);
   }
   // a looping buffer, started so it lines up with the loop already playing
   function loop(data, dest, when) {
     const c = AI().ac(), buf = c.createBuffer(1, data.length, R); buf.copyToChannel(data, 0);
     const s = c.createBufferSource(); s.buffer = buf; s.loop = true;
     const g = c.createGain(); g.gain.value = 0; s.connect(g); g.connect(dest);
-    let offset = 0, t = when;
-    if (P.playing) { const dur = data.length / R; offset = ((when - P.playing.t0) % dur + dur) % dur; }
-    s.start(t, offset);
-    return { s, g, t0: when - offset };
+    const dur = data.length / R, offset = (((when - P.playing.t0) % dur) + dur) % dur;
+    s.start(when, offset);
+    return { s, g };
   }
   // swap in a rendered pedal sound, crossfading at the same point of the loop
-  function useWet(pair) {
-    if (!P.playing) return;
-    const c = AI().ac(), when = c.currentTime + 0.03;
-    const old = P.playing.a;
-    const a = loop(pair.wet, P.playing.lim, when);
-    P.playing.a = a; P.playing.norm = pair.norm; P.playing.wetKey = pair.key;
+  async function useEntry(e) {
+    const pl = P.playing; if (!pl) return;
+    await wetOf(e);
+    if (P.playing !== pl) return;
+    touch(e);
+    ensureStarted();
+    const c = AI().ac(), when = Math.max(c.currentTime + 0.03, pl.t0);
+    const old = pl.a;
+    pl.a = loop(fitLen(e.wet, pl.dry.x.length), pl.lim, when);
+    pl.norm = e.norm; pl.wetKey = e.key; pl.q = e.q;
     if (old) { old.g.gain.setTargetAtTime(0, when, 0.03); setTimeout(() => { try { old.s.stop(); } catch {} }, 400); }
-    setGains();
-    status(pair.q === 'fast' ? 'Quick preview of this setting; full quality on its way…' : '');
+    setGains(when);
+    const cur = e.key === keyOf();
+    status(cur && e.q === 'fast' ? 'Quick preview of this setting; full quality on its way…' : '');
     msg(P.on ? 'Playing. Turn the knobs, or click the footswitch to compare with the pedal off.' : 'Playing with the pedal off. Click the footswitch to turn it on.');
+    emit({ hearing: hearing(), quality: e.q });
   }
-  function setGains() {
-    if (!P.playing) return;
-    const t = AI().ac().currentTime, pl = P.playing, wetOn = P.on && !!pl.a;
-    if (pl.a) pl.a.g.gain.setTargetAtTime(wetOn ? pl.norm : 0, t, 0.02);
+  function setGains(when) {
+    const pl = P.playing; if (!pl) return;
+    if (!P.on) ensureStarted(); // footswitch off: the guitar straight into the amp plays at once, on purpose
+    const c = AI().ac(), t = Math.max(c.currentTime, when || 0);
+    if (pl.a) pl.a.g.gain.setTargetAtTime(P.on ? pl.norm : 0, t, 0.02);
     // the bypassed guitar plays at the pedal's level once that's known, so on/off compares fairly
-    pl.b.g.gain.setTargetAtTime(wetOn ? 0 : pl.a ? pl.norm : pl.dryNorm, t, 0.02);
+    if (pl.b) pl.b.g.gain.setTargetAtTime(P.on ? 0 : pl.norm || pl.dry.norm, t, 0.02);
+    emit({ hearing: hearing() });
+  }
+  // after jumping to a cached sound: stop work on other settings, and finish this one if only the quick version exists
+  function settle(e) {
+    if (P.job && P.job.key !== keyOf()) { P.job.cancel = true; P.job = null; progress(null); }
+    if (e.q !== 'best') update(); else { emit({ phase: 'playing', progress: 1, etaSeconds: 0 }); scheduleBackground(); }
+  }
+  function onKnob() {
+    // wait until the knob settles, then re-simulate; the previous setting keeps playing meanwhile
+    clearTimeout(P.timer);
+    if (!P.playing) return;
+    stopBackground(); // the simulator is needed for this setting now
+    const hit = P.cache.get(keyOf());
+    if (hit) { const pl = P.playing; useEntry(hit).then(() => { if (P.playing === pl && hit.key === keyOf()) settle(hit); }); return; }
+    status('Knob moved: working out the new sound…');
+    emit({ phase: 'rendering', progress: 0, etaSeconds: eta('fast', 0, null), quality: 'fast', hearing: hearing() });
+    P.timer = setTimeout(update, DEBOUNCE);
+  }
+
+  // seconds of simulation per second of audio, per quality, measured on this circuit
+  const sigOf = (doc) => doc.parts.map((p) => p.type).join(',') + doc.wires.length;
+  function eta(q, f, job) {
+    if (job && f > 0.04 && job.t0) { const el = (performance.now() - job.t0) / 1000; return Math.max(0, (el / f) * (1 - f)); }
+    const sp = P.speed[sigOf(W.app.doc) + q];
+    return sp && P.playing ? sp * P.playing.dur * (1 - (f || 0)) : null;
   }
 
   // simulate the current setting: a quick 24 kHz pass first, then full quality
@@ -321,36 +514,119 @@
     const key = keyOf();
     if (P.job && P.job.key === key) return; // already on it
     if (P.job) P.job.cancel = true;
-    const job = { key, cancel: false, doc: JSON.parse(JSON.stringify(W.app.doc)) }; // the circuit exactly as the key describes it
+    stopBackground();
+    const job = { key, cancel: false, doc: snapDoc(W.app.doc) }; // the circuit exactly as the key describes it
     P.job = job;
+    const pl = P.playing;
     try {
-      const d = await getDry();
+      const src = await getSrc();
       for (const q of ['fast', 'best']) {
         const have = P.cache.get(key);
-        if (have && (have.q === 'best' || q === 'fast')) { if (P.playing && P.playing.wetKey !== key + have.q) useWet(have); continue; }
+        if (have && (have.q === 'best' || q === 'fast')) { if (pl.wetKey !== key || pl.q !== have.q) await useEntry(have); continue; }
         const first = q === 'fast';
         if (first) status('Simulating the circuit…');
-        const out = await W.renderCircuit(job.doc, d.x, q, (f) => { if (P.job === job) { progress(f); if (first) status(`Simulating the circuit… ${Math.round(f * 100)}%`); } }, () => job.cancel || P.job !== job);
-        const wet = await AI().runAmp(d.amp, out, 0, null, () => false);
-        const pair = { wet, norm: 0.1 / Math.max(1e-6, W.dsp.rms(wet)), q, key: key + q };
-        P.cache.set(key, pair);
-        if (P.cache.size > 16) P.cache.delete(P.cache.keys().next().value);
-        if (P.job !== job || !P.playing) return;
-        useWet(pair);
+        job.t0 = performance.now();
+        emit({ phase: first ? 'rendering' : 'upgrading', progress: 0, etaSeconds: eta(q, 0, null), quality: q, hearing: hearing() });
+        const out = await W.renderCircuit(job.doc, src.x, q, (f) => {
+          if (P.job !== job) return;
+          progress(f);
+          if (first) status(`Simulating the circuit… ${Math.round(f * 100)}%`);
+          emit({ progress: f, etaSeconds: eta(q, f, job) });
+        }, () => job.cancel || P.job !== job);
+        P.speed[sigOf(job.doc) + q] = (performance.now() - job.t0) / 1000 / (src.x.length / R);
+        const e = store(key, fitLen(out, src.x.length), q);
+        if (P.job !== job || P.playing !== pl) return;
+        await useEntry(e);
       }
     } catch (e) {
-      if (e.message !== 'cancelled') { msg(e.message, true); status(''); }
+      if (e.message !== 'cancelled') { job.failed = true; msg(e.message, true); status(''); if (P.job === job) emit({ phase: P.playing && P.playing.a ? 'playing' : 'idle', progress: 0, etaSeconds: null, error: e.message }); }
     } finally {
-      if (P.job === job) { P.job = null; progress(null); }
+      if (P.job === job) {
+        P.job = null; progress(null);
+        if (P.playing && !job.cancel && !job.failed && P.st.phase !== 'idle') { emit({ phase: 'playing', progress: 1, etaSeconds: 0, error: null }); scheduleBackground(); }
+      }
     }
   }
+
+  // ---- background pre-rendering of neighbouring settings ----
+  // While you listen, settings one step (5%) and four steps (20%) either side of each knob, then
+  // each switch flipped, are rendered at the quick quality. Low priority: stops the moment a knob
+  // moves or anything else needs the simulator, and the cache stays under CACHE_BYTES.
+  function neighbours(doc) {
+    const pots = doc.parts.filter((p) => p.type === 'pot'), sws = doc.parts.filter((p) => p.type === 'spdt' || (p.type === 'spst' && !/S\d|ROM/.test(p.props.knobName || '')));
+    const out = [];
+    for (const dv of [STEP, 4 * STEP]) for (const p of pots) for (const s of [1, -1]) {
+      const v = +snap(+p.props.pos + s * dv).toFixed(2);
+      if (v === +snap(p.props.pos).toFixed(2)) continue;
+      const d = JSON.parse(JSON.stringify(doc)); d.parts.find((q) => q.id === p.id).props.pos = v; out.push(d);
+    }
+    for (const p of sws) { const d = JSON.parse(JSON.stringify(doc)); const q = d.parts.find((x) => x.id === p.id); q.props.pos = q.type === 'spdt' ? (q.props.pos === 'A' ? 'B' : 'A') : q.props.pos === 'Closed' ? 'Open' : 'Closed'; out.push(d); }
+    return out;
+  }
+  function stopBackground() {
+    clearTimeout(P.bgTimer);
+    if (P.bg) { P.bg.cancel = true; P.bg = null; if (P.st.prefetch) emit({ prefetch: null }); }
+  }
+  function scheduleBackground() {
+    stopBackground();
+    if (!P.prefetchOn) return;
+    P.bgTimer = setTimeout(background, 800);
+  }
+  async function background() {
+    if (!P.playing || P.job || P.bg) return;
+    const bg = { cancel: false }, base = snapDoc(W.app.doc), baseKey = keyOf(), pl = P.playing;
+    const todo = neighbours(base).filter((d) => !P.cache.has(keyOfDoc(d)));
+    if (!todo.length) return;
+    P.bg = bg;
+    const live = () => !bg.cancel && P.bg === bg && P.playing === pl && !P.job && keyOf() === baseKey;
+    try {
+      const src = await getSrc();
+      let done = 0;
+      for (const d of todo) {
+        if (!live()) return;
+        if (P.bytes > CACHE_BYTES * 0.9) break; // leave room for what you actually play
+        const k = keyOfDoc(d);
+        if (P.cache.has(k)) { done++; continue; }
+        emit({ prefetch: { done, total: todo.length } });
+        const out = await W.renderCircuit(d, src.x, 'fast', () => {}, () => !live());
+        if (!live()) return;
+        store(k, fitLen(out, src.x.length), 'fast');
+        done++;
+      }
+      emit({ prefetch: { done, total: todo.length } });
+    } catch (e) { if (e.message !== 'cancelled') console.warn('pre-render', e.message); }
+    finally { if (P.bg === bg) { P.bg = null; emit({ prefetch: null }); } }
+  }
+
   function stop(cancel) {
     P.tok = (P.tok || 0) + 1;
     clearTimeout(P.timer);
+    stopBackground();
     if (cancel && P.job) { P.job.cancel = true; P.job = null; progress(null); }
     if (P.playing) { for (const n of [P.playing.a, P.playing.b]) if (n) try { n.s.stop(); } catch {} try { P.playing.lim.disconnect(); } catch {} P.playing = null; }
     const b = $('#pv-play'); if (b) b.textContent = '▶ Play';
     status('');
+    if (P.st.phase !== 'idle' || P.st.hearing !== 'none') emit({ phase: 'idle', progress: 0, etaSeconds: null, quality: null, hearing: 'none', prefetch: null });
   }
+  // a different cabinet changes the sound after the circuit: re-apply it to what's playing
+  if (W.cab) W.cab.onChange(() => { if (P.playing) play(); });
+
+  // Interface for the pedal view (dev-ui): loading state and controls.
+  //   onState(cb) -> unsubscribe; cb({ phase, progress, etaSeconds, quality, hearing, prefetch, error })
+  //     phase: 'idle' (stopped) | 'rendering' (first sound, or a knob setting not heard before) |
+  //            'upgrading' (playing the quick 24 kHz version, rendering 48 kHz) | 'playing' (done)
+  //     progress 0..1 of the current render; etaSeconds: estimate (null until known);
+  //     quality: 'fast' | 'best' of the render in progress or just swapped in;
+  //     hearing: 'none' (silent, waiting for the first render) | 'pedal' | 'previous' (the last
+  //            setting, while the new one renders) | 'bypass' (footswitch off);
+  //     prefetch: null or { done, total } while neighbouring settings are pre-rendered.
+  W.pedalPlayback = {
+    onState(cb) { P.subs.add(cb); try { cb({ ...P.st }); } catch {} return () => P.subs.delete(cb); },
+    state: () => ({ ...P.st }),
+    play, stop: () => stop(true), isPlaying: () => !!P.playing,
+    setPrefetch(on) { P.prefetchOn = !!on; if (!on) stopBackground(); },
+    // test hooks
+    _entry: () => P.cache.get(keyOf()) || null, _keyOf: keyOf, _P: P,
+  };
 
 })();

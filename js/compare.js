@@ -168,6 +168,7 @@
     $('#compare').hidden = false;
     if (!C.slots.length && W.app.doc.parts.length) addSlot(W.app.doc, 'This drawing');
     renderSlots(); draw();
+    if (C.cabDirty) { C.cabDirty = false; if (C.slots.some((s) => s.res)) { msg('The cabinet changed: running the amp again…'); renderAll(); } }
   }
   function close() { stop(); $('#compare').hidden = true; }
   W.openCompare = open;
@@ -191,6 +192,7 @@
           <div id="cmp-file-row" class="au-file" hidden><button id="cmp-file-btn">Choose audio file</button><span id="cmp-file-name" class="muted small"></span></div>
           <label class="field"><span>Guitar level</span><select id="cmp-level"><option value="0.1">Soft (100 mV)</option><option value="0.3" selected>Humbucker (300 mV)</option><option value="1">Hot (1 V)</option></select></label>
           <label class="field"><span>Amp</span><select id="cmp-amp"><option value="direct">No amp</option>${Object.entries(amps).map(([k, a]) => `<option value="${k}">${a.name}</option>`).join('')}<option value="nam">Amp model loaded in Hear it (.nam)</option></select></label>
+          ${W.cabControl ? W.cabControl.html('cmp') : ''}
           <label class="field"><span>Quality</span><select id="cmp-q"><option value="fast">Fast (24 kHz)</option><option value="best">Best (48 kHz)</option></select></label>
           <label class="chk"><input type="checkbox" id="cmp-match" checked> Match loudness (fairer comparison)</label>
           <div class="row-btns" style="margin-top:8px"><button id="cmp-render" class="go">Render all</button><button id="cmp-cancel" hidden>Cancel</button></div>
@@ -251,6 +253,15 @@
     $('#cmp-vol').addEventListener('input', () => setGains());
     $('#cmp-match').addEventListener('change', () => { if (C.playing) { stop(); play(); } draw(); });
     $('#cmp-harm').addEventListener('click', measureHarmonics);
+    if (W.cabControl) W.cabControl.bind('cmp', msg);
+    // a different cabinet changes every result after the circuit: run the amp again (circuits are kept)
+    if (W.cab) W.cab.onChange(() => {
+      if (!C.slots.some((s) => s.res)) return;
+      if (C.busy) { C.cabAgain = true; return; }
+      if ($('#compare').hidden) { C.cabDirty = true; return; }
+      msg('The cabinet changed: running the amp again…');
+      renderAll();
+    });
     document.addEventListener('keydown', (e) => {
       if ($('#compare').hidden || /INPUT|SELECT/.test(document.activeElement.tagName)) return;
       if (/^[1-4]$/.test(e.key) && C.slots[+e.key - 1]) { C.sel = +e.key - 1; setGains(); renderSwitch(); }
@@ -310,7 +321,7 @@
     stop();
     C.busy = true; C.cancel = false; $('#cmp-render').disabled = true; $('#cmp-cancel').hidden = false; $('#cmp-prog').hidden = false;
     const srcKey = [$('#cmp-src').value, C.fileName || '', $('#cmp-level').value, $('#cmp-q').value].join('|');
-    const ampKey = [$('#cmp-amp').value, W.audioState && W.audioState.nam ? W.audioState.nam.name : ''].join('|');
+    const ampKey = [$('#cmp-amp').value, W.audioState && W.audioState.nam ? W.audioState.nam.name : '', W.cab ? W.cab.key() : ''].join('|');
     try {
       const x = await input();
       C.input = x;
@@ -336,6 +347,7 @@
     } catch (e) { msg(e.message === 'cancelled' ? 'Cancelled.' : e.message, e.message !== 'cancelled'); }
     C.busy = false; $('#cmp-render').disabled = false; $('#cmp-cancel').hidden = true; $('#cmp-prog').hidden = true;
     draw();
+    if (C.cabAgain) { C.cabAgain = false; renderAll(); }
   }
   async function response(doc) {
     const ac = W.build(doc, '.ac dec 40 10 20000');

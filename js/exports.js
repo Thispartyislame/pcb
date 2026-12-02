@@ -277,7 +277,14 @@
     const known = (kind, name, fallback) => {
       const keys = Object.keys(W.MODELS[kind]);
       const n = String(name || '').toLowerCase();
-      const hit = keys.find((k) => k.toLowerCase().replace(/ \(.*\)/, '') === n) || keys.find((k) => n.includes(k.toLowerCase().replace(/ \(.*\)/, '')));
+      // exact full name, then our own exported model names (M_diode_LED__green__D1 holds the whole key
+      // with punctuation as '_'), then the bare part number; longest key first, so "LED (green)" is not
+      // taken for "LED (red)" just because both start with "led"
+      const bare = (k) => k.toLowerCase().replace(/ \(.*\)/, '');
+      const san = (k) => k.toLowerCase().replace(/[^a-z0-9_]/g, '_');
+      const byLen = keys.slice().sort((a, b) => b.length - a.length);
+      const hit = keys.find((k) => k.toLowerCase() === n) || keys.find((k) => bare(k) === n)
+        || byLen.find((k) => n.includes(san(k))) || byLen.find((k) => n.includes(bare(k)));
       if (!hit) warnings.push(`Model "${name}" isn't in Wamplame's library, so ${fallback} is used instead.`);
       return hit || fallback;
     };

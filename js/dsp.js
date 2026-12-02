@@ -70,12 +70,21 @@
 
   // A typical closed-back guitar speaker cabinet: low resonance, a mid dip, presence peak,
   // steep roll-off above about 5 kHz, plus small cone-breakup ripples. Original curve.
+  // The roll-off follows typical close-miked 4x12 measurements (about -12 dB at 6.5 kHz, -24 dB at
+  // 8.5 kHz re 1 kHz); it used to fall about 10 dB further, which made everything dull and boxy.
   const CABS = {
-    '4x12 closed back': [[30, -30], [50, -14], [70, -5], [95, 1], [115, 3], [160, 1], [250, -1], [450, -4], [800, -2], [1200, 0], [1800, 1], [2600, 4], [3300, 3], [4200, -2], [5200, -10], [6500, -22], [8500, -36], [12000, -50], [20000, -60]],
+    '4x12 closed back': [[30, -30], [50, -14], [70, -5], [95, 1], [115, 3], [160, 1], [250, -1], [450, -4], [800, -2], [1200, 0], [1800, 1], [2600, 4], [3300, 3], [4200, 0], [5200, -5], [6500, -12], [8500, -24], [12000, -38], [20000, -55]],
     '1x12 open back': [[30, -30], [60, -12], [90, -4], [130, 0], [250, 0], [500, -2], [900, -1], [1500, 0], [2200, 2], [3000, 3], [3800, 0], [4800, -8], [6000, -18], [8000, -32], [12000, -48], [20000, -60]],
   };
   const cabCache = {};
-  function cabIR(rate, name = '4x12 closed back') {
+  // The cabinet used everywhere (Hear it, pedal view, Compare, live play). When the user has chosen
+  // their own impulse response (W.cab, in audio.js) that is returned instead of the designed one;
+  // asking for a designed cabinet by name always gives the designed one.
+  function cabIR(rate, name) {
+    if (!name && W.cab) { const u = W.cab.ir(rate); if (u) return u; }
+    return designedCabIR(rate, name || '4x12 closed back');
+  }
+  function designedCabIR(rate, name = '4x12 closed back') {
     const key = name + rate;
     if (cabCache[key]) return cabCache[key];
     const base = curveFn(CABS[name]);
@@ -126,7 +135,36 @@
     }
     return x;
   }
+  // Band-limited (windowed-sinc) resampling, synchronous, for short signals needed right away.
+  // ir = true: the signal is an impulse response, so keep its frequency response (filter gain)
+  // rather than its sample values (an IR at a lower rate has fewer, proportionally larger taps).
+  function resampleSync(h, from, to, ir = false, A = 24) {
+    if (Math.abs(from - to) < 1e-6) return Float32Array.from(h);
+    const ratio = from / to, c = Math.min(1, to / from), n = Math.max(1, Math.round(h.length / ratio)), o = new Float32Array(n), half = A / c;
+    for (let k = 0; k < n; k++) {
+      const x = k * ratio; let acc = 0;
+      const i0 = Math.max(0, Math.ceil(x - half)), i1 = Math.min(h.length - 1, Math.floor(x + half));
+      for (let i = i0; i <= i1; i++) {
+        const d = (x - i) * c;
+        if (d === 0) { acc += h[i]; continue; }
+        const pd = Math.PI * d, w = Math.abs(d) < A ? Math.sin(pd / A) / (pd / A) : 0;
+        acc += h[i] * (Math.sin(pd) / pd) * w;
+      }
+      o[k] = acc * c * (ir ? ratio : 1);
+    }
+    return o;
+  }
+  // average power gain of an impulse response over the guitar range (log-spaced 150 Hz-5 kHz):
+  // used to make a loaded cabinet as loud as the designed one
+  function bandPower(h, rate, lo = 150, hi = 5000) {
+    let N = 1; while (N < Math.max(4096, h.length)) N <<= 1;
+    const re = new Float64Array(N), im = new Float64Array(N); re.set(h.subarray ? h.subarray(0, N) : h.slice(0, N));
+    fft(re, im);
+    let s = 0, n = 0;
+    for (let f = lo; f <= hi; f *= Math.pow(2, 1 / 12)) { const k = Math.round((f * N) / rate); s += re[k] * re[k] + im[k] * im[k]; n++; }
+    return s / n;
+  }
   function rms(x) { let s = 0; for (const v of x) s += v * v; return Math.sqrt(s / Math.max(1, x.length)); }
 
-  W.dsp = { fft, minPhaseFir, curveFn, cabIR, roomIR, biquad, filter, rms, CABS };
+  W.dsp = { fft, minPhaseFir, curveFn, cabIR, designedCabIR, roomIR, biquad, filter, rms, resampleSync, bandPower, CABS };
 })();

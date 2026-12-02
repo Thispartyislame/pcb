@@ -48,6 +48,8 @@
     '#props': 'Properties of what you’ve selected. With nothing selected: the circuit summary and its knobs.',
     '#freq-scale': 'How much of the dB range the graph shows.',
     '#freq-center': 'Keep 0 dB (no change in level) in the middle of the graph.',
+    '#live': 'Live: run the circuit again by itself after every change. Knob moves redraw the frequency response at once; the waveform follows a moment later.',
+    '#freq-knob': 'What does this knob do? Draws the response with the knob at 0, 50 and 100% (the other knobs stay as they are), so you can see its effect before you hear it.',
     '[data-cmd="snapFreq"]': 'Keep the current curve on the graph (dashed) to compare against after a change.',
     '[data-cmd="clearFreq"]': 'Remove saved curves.',
     '[data-cmd="snapWave"]': 'Keep the current waveform (dashed) to compare against after a change.',
@@ -55,6 +57,16 @@
     '#wave-input': 'Show the guitar signal going in, to compare with what comes out.',
     '#freq': 'Frequency response: how much each frequency is boosted or cut (small signals, before clipping). Click to enlarge; hover to read values.',
     '#wave': 'The test note at the output, in real volts. Clipping shows as flattened tops. Click to enlarge.',
+    '#clip-toggle': 'Show where it clips: after Run, every op-amp, transistor, tube and diode is marked by how close it gets to its limits on the test note. Hover or click a part to read why.',
+    '#clip-sum': 'Which part clips first on the test note, and when (the dashed line on the waveform).',
+    '#clip-legend': 'Green ✓ stays inside its limits, amber ! is close, red ✕ clips. Purple ~ clips on purpose: clipping diodes, oscillators and JFETs used as resistors.',
+    '[data-prop="source"]': 'What is plugged into the pedal. A guitar pickup is not an ideal source: its resistance and inductance load the input, which changes the sound of fuzzes and treble boosters a lot. Pick “Buffer” if a buffered pedal or active guitar comes first.',
+    '[id$="-cabsel"]': 'Cabinet: the built-in designed speaker cabinet, or your own impulse-response .wav file.',
+    '[id$="-ir-btn"]': 'Load a speaker-cabinet impulse response (.wav).',
+    '#pv-graph summary': 'The pedal’s tone: how much each frequency is boosted or cut. It redraws as soon as you turn a knob, before the new sound is ready.',
+    '#pv-fr': 'Frequency response: how much each frequency is boosted or cut (small signals, before clipping). Thin lines: the knob you turned at 0, 50 and 100%.',
+    '#pv-ov': 'Draw the knob you turned last at 0, 50 and 100%, so you can see what it does.',
+    '.pv-load': 'The pedal is being simulated part by part; each new knob setting takes a few seconds the first time, then switches instantly.',
     '#zoom-pct': 'Zoom level. Mouse wheel zooms; Space fits the circuit on screen.',
     '#au-src': 'What gets played through the circuit: a built-in guitar clip or your own recording.',
     '#au-level': 'How hot the guitar signal is. Pedals with diodes clip more with hotter pickups.',
@@ -88,7 +100,7 @@
     exportKicad: 'A netlist for KiCad’s PCB editor: every part with a footprint and every connection.', exportSpice: 'A netlist LTspice or ngspice can open directly.',
     stripboard: 'An automatic, checked stripboard layout with a printable build sheet.', breadboard: 'An automatic, checked breadboard layout with a printable build sheet.',
     calcs: 'Work out values: dividers, filters, gain, bias, LED resistors and more (C).', compare: 'Compare 2–4 circuits by ear and by measurement.',
-    fit: 'Fit the whole circuit on screen (Space).', toggleVolts: 'Show or hide the voltage labels.', toggleGrid: 'Show or hide the grid dots.',
+    fit: 'Fit the whole circuit on screen (Space).', toggleVolts: 'Show or hide the voltage labels.', toggleClip: 'Show or hide the clipping marks: green ✓ fine, amber ! close to its limits, red ✕ clipping, purple ~ clipping by design.', toggleGrid: 'Show or hide the grid dots.',
     theme: 'Switch between light and dark.', togglePlots: 'Show or hide the graphs under the drawing.', help: 'Every keyboard shortcut (?).',
     zoomIn: 'Zoom in.', zoomOut: 'Zoom out.', quickstart: 'The basics in two minutes.', reference: 'What every part of the screen does.',
     tour: 'A short guided tour of the screen.', tutorials: 'Build classic pedals step by step, with explanations.', exportBlocks: 'Save My blocks to a file.', importBlocks: 'Load blocks from a file.',
@@ -129,6 +141,7 @@
       <li>Green labels on wires are DC voltages after a run. Hover a wire or pin to see its voltage and what it joins.</li>
       <li>Parts outlined in yellow or red are involved in a warning or error.</li>
       <li><b>Frequency response</b>: boost or cut at each frequency (small signals). <b>Waveform</b>: the test note at the output in volts.</li>
+      <li><b>Show where it clips</b> (by the waveform, or View menu): after Run, each op-amp, transistor, tube and diode is marked green ✓ (fine), amber ! (close to its limits), red ✕ (clipping) or purple ~ (clipping on purpose, like clipping diodes or an LFO). The line under the chip says which part clips first; hover or click a part to read why.</li>
       <li><b>Snapshot</b> keeps a curve so you can compare before and after a change.</li></ul>
     <h4>Right: checks, properties, sound</h4><ul class="guide">
       <li><b>Checks</b>: plain-English problems (⛔ errors, ⚠ warnings, ℹ tips). Click one to select the parts involved.</li>
@@ -253,7 +266,7 @@
         { t: 'Half-supply reference', parts: ['V1', 'R5', 'R6', 'G5', 'C6', 'G6', 'T2'], x: 'The same 4.5 V VREF as the overdrive, for the op-amp to swing around.' },
         { t: 'Input and op-amp', parts: ['J1', 'C1', 'R1', 'T1', 'IC1'], x: 'Input biased to VREF, into the + input of the op-amp.' },
         { t: 'Lots of gain', parts: ['VR1', 'R2', 'C2', 'G1'], x: 'Gain = 1 + Gain pot ÷ 560 Ω: up to about 180×. C2 sets the bass corner of the gain.' },
-        { t: 'Hard clipping to ground', parts: ['C3', 'R3', 'D1', 'D2', 'G2'], x: 'C3 removes the DC, R3 limits the current, and the two diodes clamp the signal at ±0.6 V. Far squarer than clipping in the feedback loop.' },
+        { t: 'Hard clipping to ground', parts: ['C3', 'R3', 'D1', 'D2', 'G2'], x: 'C3 removes the DC, R3 limits the current, and D1 (silicon) clamps at about 0.6 V one way and D2 (germanium) at about 0.3 V the other. Uneven clipping like this adds some even harmonics. Far squarer than clipping in the feedback loop.' },
         { t: 'Tone', parts: ['R4', 'C4', 'VR2', 'G3'], x: 'A treble cut to tame the fizz that hard clipping creates.' },
         { t: 'Level and output', parts: ['C5', 'VR3', 'G4', 'J2'], x: 'Run it and look at the waveform: flat-topped.', action: 'run' },
         { t: 'Listen and compare', parts: [], x: 'Render it, then open Tools → Compare with the Green overdrive and measure harmonics: both make mostly odd harmonics, but this one makes far more.', action: 'hear' },
@@ -268,9 +281,9 @@
         { t: 'Stage 1: tight first gain stage', parts: ['J1', 'C1', 'R1', 'T1', 'IC1', 'R2', 'R3', 'C2', 'G1'], x: 'About 22× gain, but only above roughly 1.5 kHz (R3 with C2). Cutting the lows before the distortion keeps palm mutes tight instead of farty.' },
         { t: 'Stage 2: the Dist knob', parts: ['C3', 'R4', 'T2', 'IC2', 'VR1', 'R5', 'C4', 'G2'], x: 'Gain up to about 500×. Together with stage 1 that’s far more gain than any guitar signal needs: everything is going to clip.' },
         { t: 'First clipping', parts: ['R6', 'D1', 'D2', 'T5'], x: 'Diodes from the signal to VREF clamp it at ±0.6 V. They return to VREF, not ground, because the op-amp output sits at 4.5 V.' },
-        { t: 'Stage 3: more gain', parts: ['C5', 'R7', 'T3', 'IC3', 'R8', 'R9', 'C6', 'G4'], x: 'Another 11× after the first clipping turns the clipped wave squarer still and adds sustain.' },
+        { t: 'Stage 3: more gain', parts: ['C5', 'R7', 'T3', 'IC3', 'R8', 'R9', 'C6', 'G4', 'C11'], x: 'About 6× more gain (1 + 47k ÷ 10k) after the first clipping. C11 across R8 rolls off the first clipping’s fizz above about 5 kHz before it is clipped again.' },
         { t: 'Second clipping', parts: ['R10', 'D3', 'D4', 'T6'], x: 'Clipping twice in a row is what gives high-gain pedals their dense, compressed sound.' },
-        { t: 'Scooped tone', parts: ['R11', 'C7', 'G6', 'C8', 'R12', 'G7', 'VR2'], x: 'A low-pass path and a high-pass path, blended by one pot. In the middle the mids dip: the classic scooped metal sound.' },
+        { t: 'Scooped tone', parts: ['R11', 'C7', 'G6', 'C8', 'R12', 'G7', 'VR2', 'R15', 'C12', 'G11'], x: 'A low-pass path and a high-pass path, blended by one pot. In the middle the mids dip: the classic scooped metal sound. R15 feeds the treble path, so C12 can cut the clipped wave’s fizz above about 5 kHz without losing the scoop.' },
         { t: 'Level and output', parts: ['C9', 'VR3', 'G8', 'J2'], x: 'Run it: all three op-amp outputs should sit at 4.5 V. The frequency response shows the low cut and the scoop.', action: 'run' },
         { t: 'Listen', parts: [], x: 'Render the low-E chug into the Clean amp (the pedal supplies all the gain) and compare with the other distortions in Tools → Compare.', action: 'hear' },
       ],

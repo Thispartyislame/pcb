@@ -386,6 +386,261 @@
     return { volts, amps, issues, partInfo, draws, V };
   };
 
+  // ---------- "where is it clipping?" ----------
+  // Looks at every active part over a transient run (the test note) and says how close each one gets
+  // to its limits: status 'ok' (green), 'near' (amber), 'clip' (red). Synchronous and cheap
+  // (one pass over a few thousand samples per part).
+  //
+  //   W.clipReport(doc, built, result)   built = W.build(doc, '.tran ...'), result = W.sim.run(...).result
+  //   W.clipReportNodes(doc, nodes, rate) nodes = renderCircuit(..., { allNodes: true }).nodes
+  //
+  // Thresholds (chosen so a part goes amber a little before it audibly flattens):
+  //   op-amp   clip: output within 0.15 V of its limit (supply minus the model's dhi/dlo);
+  //            near: within 0.75 V of it.
+  //   BJT      clip: Vce below 0.3 V (saturated), or collector current below 5% of its resting value
+  //            (cut off: Vbe more than 3 Vt below rest); near: Vce below 0.6 V, or current below 25%.
+  //   JFET/MOSFET (amplifier) clip: below threshold (pinched off) or drain current below 5% of rest,
+  //            drain falls into the triode region (Vds < Vgs - Vto), gate conducting (JFET Vgs > 0.4 V);
+  //            near: current below 25% of rest, or within 0.3 V of the triode region.
+  //   JFET/MOSFET as a voltage-controlled resistor (drain and source at the same DC voltage, phasers):
+  //            its resistance stays linear while the signal across it is small next to Vgs - Vto;
+  //            near when the peak drain-source swing is over 15% of that, clip over 40%.
+  //   triode   clip: grid above the cathode by 0.2 V (grid current) or plate current below 5% of rest;
+  //            near: grid within 0.1 V of the cathode, or plate current below 25% of rest.
+  //   OTA      near: input difference over 30 mV peak (gain down about 10%); clip: over 100 mV.
+  //   diode    clipping is its job: role 'clipper' (shunt to a steady point, or an anti-parallel pair),
+  //            'signal' (rectifiers, series diodes), 'supply' (polarity protection), 'idle' (no signal
+  //            across it). byDesign: true for clipper/signal. near: peak current over 1 uA (its
+  //            resistance falls to tens of kilohms and it starts rounding peaks); clip: over 10 uA.
+  const VT = 0.02585;
+  const modelParam = (str, k, def) => { const m = String(str || '').match(new RegExp('\\b' + k + '=([-\\d.eE+]+)([a-zA-Z]*)', 'i')); return m ? W.parseValue(m[1] + (m[2] || '')) : def; };
+  const fmtT = (t) => (t * 1000).toFixed(1) + ' ms';
+  const pct = (x) => (x > 0 && x < 0.01 ? 'under 1%' : Math.round(x * 100) + '%');
+  const median = (a) => { const s = Float64Array.from(a).sort(); return s.length ? s[s.length >> 1] : 0; };
+
+  function clipCore(doc, conn, rails, getV, time, getI) {
+    const railVals = Object.values(rails || { '+9': 9 });
+    const vHi = Math.max(...railVals), vLo = Math.min(0, ...railVals);
+    const n = time.length;
+    const zero = new Float64Array(n);
+    const netName = (part, pin) => { const x = conn.pinNet.get(part.id + ':' + pin); return x ? x.name : '0'; };
+    const pinV = (part, pin) => { const nm = netName(part, pin); return nm === '0' ? zero : (getV(nm) || zero); };
+    const netIsRail = (part, pin) => { const x = conn.pinNet.get(part.id + ':' + pin); return !!(x && x.rails && x.rails.size); };
+    const pp = (a) => { let lo = Infinity, hi = -Infinity; for (const v of a) { if (v < lo) lo = v; if (v > hi) hi = v; } return hi - lo; };
+    const out = [];
+    // Is there a feedback path from an op-amp's output to one of its inputs? Walks through passive
+    // parts (up to 3 deep), not through nets that hold still (ground, rails, VREF: AC ground) or
+    // other op-amps' outputs.
+    const steady = new Map();
+    const isSteady = (nm) => { if (nm === '0') return true; if (!steady.has(nm)) { const v = getV(nm); steady.set(nm, !v || pp(v) < 0.02); } return steady.get(nm); };
+    const PASSIVE = new Set(['resistor', 'capacitor', 'pot', 'diode', 'inductor', 'spdt']);
+    const opOuts = new Set(doc.parts.filter((p) => p.type === 'opamp').map((p) => netName(p, 'o')));
+    const netParts = new Map();
+    for (const p of doc.parts) if (PASSIVE.has(p.type)) for (const pin of W.PARTS[p.type].pins) { const nm = netName(p, pin.n); if (!netParts.has(nm)) netParts.set(nm, []); netParts.get(nm).push(p); }
+    const feedsBack = (op, inPin) => {
+      const start = netName(op, 'o'), goal = netName(op, inPin);
+      if (start === goal) return true;
+      let front = [start]; const seen = new Set(front);
+      for (let d = 0; d < 3 && front.length; d++) {
+        const next = [];
+        for (const nm of front) for (const p of netParts.get(nm) || []) for (const pin of W.PARTS[p.type].pins) {
+          const m2 = netName(p, pin.n);
+          if (m2 === goal) return true;
+          if (seen.has(m2) || isSteady(m2) || opOuts.has(m2)) continue;
+          seen.add(m2); next.push(m2);
+        }
+        front = next;
+      }
+      return false;
+    };
+    // per-sample state: 2 = clip, 1 = near
+    // Fractions are weighted by time (the simulator's time points are not evenly spaced). The first
+    // clip time is when the part first goes INTO clipping inside the window (a part already clipping
+    // when the window opens counts from its next entry), so parts can be ordered within a cycle.
+    const span = n > 1 ? time[n - 1] - time[0] : 1;
+    const wt = (i) => (n > 1 ? (time[Math.min(n - 1, i + 1)] - time[Math.max(0, i - 1)]) / 2 / span : 1);
+    const finish = (part, kind, state, margin, detail, extra = {}) => {
+      let first = null, firstNear = null, fClip = 0, any = false;
+      for (let i = 0; i < n; i++) {
+        if (state[i] === 2) { fClip += wt(i); any = true; if (first === null && i > 0 && state[i - 1] !== 2) first = time[i]; }
+        if (state[i] >= 1 && firstNear === null && (i === 0 || state[i - 1] < 1 || i === n - 1)) firstNear = time[i];
+      }
+      if (any && first === null) first = time[0]; // clipping the whole window
+      const status = any ? 'clip' : firstNear !== null ? 'near' : 'ok';
+      out.push({ id: part.id, name: part.name, kind, status, margin, firstClipTime: first, firstNearTime: firstNear, clipFraction: Math.min(1, fClip), detail: detail(status, Math.min(1, fClip)), ...extra });
+    };
+
+    for (const part of doc.parts) {
+      const t = part.type;
+      if (t === 'opamp') {
+        const m = W.MODELS.opamp[part.props.model] || W.MODELS.opamp.TL072;
+        const o = pinV(part, 'o'), hi = vHi - m.dhi, lo = vLo + m.dlo;
+        const st = new Uint8Array(n); let mHi = Infinity, mLo = Infinity, oMax = -Infinity, oMin = Infinity;
+        for (let i = 0; i < n; i++) {
+          const a = hi - o[i], b = o[i] - lo;
+          mHi = Math.min(mHi, a); mLo = Math.min(mLo, b); oMax = Math.max(oMax, o[i]); oMin = Math.min(oMin, o[i]);
+          const mm = Math.min(a, b); st[i] = mm < 0.15 ? 2 : mm < 0.75 ? 1 : 0;
+        }
+        const margin = Math.min(mHi, mLo), side = mHi <= mLo ? '+' : '−';
+        const fromRail = side === '+' ? vHi - oMax : oMin - vLo, limit = side === '+' ? m.dhi : m.dlo;
+        if (!feedsBack(part, '-')) {
+          // no negative feedback: a comparator, Schmitt trigger or LFO square-wave stage, made to swing to its limits
+          finish(part, 'opamp', st, margin, () => `Works as a switch (comparator or oscillator, no negative feedback), so its output jumping between its limits (${W.formatVolts(lo)} to ${W.formatVolts(hi)}) is normal.`,
+            { swing: [oMin, oMax], limits: [lo, hi], role: 'comparator', byDesign: true });
+          continue;
+        }
+        finish(part, 'opamp', st, margin, (s, f) => s === 'clip'
+          ? (mHi < 0.15 && mLo < 0.15 ? `Output hits its limits on both sides (it can't get closer than ${W.formatVolts(m.dhi)} to the + supply or ${W.formatVolts(m.dlo)} to the − supply)` : `Output hits its ${side} limit (it can't get closer than ${W.formatVolts(limit)} to the ${side} supply)`)
+            + (f < 0.01 ? ', but only for an instant on the sharpest peaks.' : `, flattened for ${pct(f)} of the note.`)
+          : s === 'near' ? `Output gets within ${W.formatVolts(Math.max(0, fromRail))} of the ${side} supply (it clips at ${W.formatVolts(limit)}): a little more signal and it clips.`
+          : `Output swings ${W.formatVolts(oMin)} to ${W.formatVolts(oMax)}, well inside its limits (${W.formatVolts(lo)} to ${W.formatVolts(hi)}).`,
+        { swing: [oMin, oMax], limits: [lo, hi] });
+      } else if (t === 'npn' || t === 'pnp') {
+        const s = t === 'npn' ? 1 : -1, vb = pinV(part, 'b'), vc = pinV(part, 'c'), ve = pinV(part, 'e');
+        const mstr = W.MODELS[t][part.props.model] || '', nf = modelParam(mstr, 'NF', 1);
+        const vbe = new Float64Array(n), vce = new Float64Array(n);
+        for (let i = 0; i < n; i++) { vbe[i] = s * (vb[i] - ve[i]); vce[i] = s * (vc[i] - ve[i]); }
+        const vbeQ = median(vbe), ge = /germanium/i.test(part.props.model), on = vbeQ > (ge ? 0.08 : 0.4);
+        const st = new Uint8Array(n); let vceMin = Infinity, rMin = Infinity, satAt = 0, cutAt = 0;
+        for (let i = 0; i < n; i++) {
+          const r = Math.exp((vbe[i] - vbeQ) / (nf * VT));
+          vceMin = Math.min(vceMin, vce[i]); rMin = Math.min(rMin, r);
+          const sat = vce[i] < 0.3 ? 2 : vce[i] < 0.6 ? 1 : 0, cut = !on ? 0 : r < 0.05 ? 2 : r < 0.25 ? 1 : 0;
+          if (sat === 2) satAt++; if (cut === 2) cutAt++;
+          st[i] = Math.max(sat, cut);
+        }
+        const margin = Math.min(vceMin - 0.3, on ? Math.log(rMin / 0.05) * nf * VT : Infinity);
+        finish(part, 'bjt', st, margin, (stt, f) => !on ? `It sits switched off (base-emitter ${W.formatVolts(s * vbeQ)}) and only conducts on signal peaks.` + (stt === 'clip' ? ` It also saturates (collector within ${W.formatVolts(Math.max(0, vceMin))} of the emitter).` : '')
+          : stt === 'clip' ? (satAt >= cutAt ? `Saturates: the collector comes within ${W.formatVolts(Math.max(0, vceMin))} of the emitter, so it can't swing further (flattened ${pct(f)} of the note).` : `Cuts off on part of each cycle: its current drops to ${pct(rMin)} of the resting value (flattened ${pct(f)} of the note).`)
+          : stt === 'near' ? (vceMin < 0.6 ? `Collector gets within ${W.formatVolts(vceMin)} of the emitter: close to saturating.` : `Its current drops to ${pct(rMin)} of the resting value on peaks: close to cutting off.`)
+          : `Works in its linear range (lowest collector-emitter ${W.formatVolts(vceMin)}, current never below ${pct(rMin)} of rest).`,
+        { off: !on || undefined });
+      } else if (t === 'njf' || t === 'nmos') {
+        const vg = pinV(part, 'g'), vd = pinV(part, 'd'), vs = pinV(part, 's');
+        const mstr = (W.MODELS[t] || {})[part.props.model] || '', vto = modelParam(mstr, 'VTO', t === 'njf' ? -1 : 2);
+        const vgs = new Float64Array(n), vds = new Float64Array(n);
+        for (let i = 0; i < n; i++) { vgs[i] = vg[i] - vs[i]; vds[i] = vd[i] - vs[i]; }
+        const vgsQ = median(vgs), vdsQ = median(vds), ov = vgsQ - vto;
+        const st = new Uint8Array(n);
+        if (Math.abs(vdsQ) < 0.05) {
+          // voltage-controlled resistor
+          // nonlinearity of its current: Vds / (2 (Vgs - Vto)) in the triode-region equation. Close to
+          // pinch-off (Vgs - Vto under 10% of |Vto|) it is a very high resistance that barely loads the
+          // signal, so those moments are not counted.
+          let worst = 0, vdsPk = 0;
+          for (let i = 0; i < n; i++) {
+            const od = vgs[i] - vto;
+            vdsPk = Math.max(vdsPk, Math.abs(vds[i]));
+            if (od < 0.1 * Math.abs(vto)) { st[i] = 0; continue; }
+            const x = Math.abs(vds[i]) / (2 * od);
+            worst = Math.max(worst, x);
+            st[i] = x > 0.3 ? 2 : x > 0.12 ? 1 : 0;
+          }
+          finish(part, t === 'njf' ? 'jfet' : 'mosfet', st, 0.3 - worst, (s) => s === 'ok' ? `Used as a voltage-controlled resistor; the signal across it (${W.formatVolts(vdsPk)} peak) is small enough to stay linear.`
+            : `Used as a voltage-controlled resistor, but the signal across it (${W.formatVolts(vdsPk)} peak) is large next to its gate drive (Vgs − Vto), so its resistance changes with the signal by up to ${pct(worst)} and adds ${s === 'clip' ? 'noticeable' : 'a little'} distortion. Less signal across it, or feeding half the drain signal back to the gate, keeps it clean.`,
+          { role: 'vcr' });
+        } else {
+          let rMin = Infinity, triMin = Infinity, gMax = -Infinity, why = { cut: 0, tri: 0, gate: 0 };
+          const idQ = ov > 0 ? ov * ov : 0;
+          for (let i = 0; i < n; i++) {
+            const o = vgs[i] - vto, r = idQ > 0 ? Math.max(0, o) ** 2 / idQ : 1, tri = vds[i] - Math.max(0, o);
+            rMin = Math.min(rMin, r); triMin = Math.min(triMin, tri); gMax = Math.max(gMax, vgs[i]);
+            const cut = idQ > 0 ? (r < 0.05 ? 2 : r < 0.25 ? 1 : 0) : 0, tr = tri < 0 ? 2 : tri < 0.3 ? 1 : 0, g = t === 'njf' && vgs[i] > 0.4 ? 2 : 0;
+            if (cut === 2) why.cut++; if (tr === 2) why.tri++; if (g === 2) why.gate++;
+            st[i] = Math.max(cut, tr, g);
+          }
+          const big = Object.entries(why).sort((a, b) => b[1] - a[1])[0][0];
+          finish(part, t === 'njf' ? 'jfet' : 'mosfet', st, Math.min(triMin, idQ > 0 ? rMin - 0.05 : Infinity), (s, f) => idQ <= 0 ? `It sits switched off (gate-source ${W.formatVolts(vgsQ)}, below its ${W.formatVolts(vto)} threshold).`
+            : s === 'clip' ? (big === 'cut' ? `${t === 'njf' ? 'Pinches' : 'Switches'} off on part of each cycle: its current drops to ${pct(rMin)} of the resting value (flattened ${pct(f)} of the note).`
+              : big === 'tri' ? `The drain swings down too far (out of its linear region), so peaks flatten (${pct(f)} of the note).`
+              : `Its gate rises above the source and conducts like a diode, clipping that side of the wave.`)
+            : s === 'near' ? (triMin < 0.3 ? `The drain swings close to the bottom of its linear region.` : `Its current drops to ${pct(rMin)} of the resting value on peaks: close to ${t === 'njf' ? 'pinching off' : 'switching off'}.`)
+            : `Works in its linear range.`);
+        }
+      } else if (t === 'triode') {
+        const m = (W.TUBES || {})[part.props.model] || { mu: 100, ex: 1.4, kp: 600, kvb: 300 };
+        const vp = pinV(part, 'p'), vg = pinV(part, 'g'), vk = pinV(part, 'k');
+        const ip = (vpk, vgk) => { const x = m.kp * (1 / m.mu + vgk / Math.sqrt(m.kvb + vpk * vpk)); const e = (Math.max(vpk, 0) / m.kp) * (x > 50 ? x : Math.log1p(Math.exp(x))); return Math.pow(Math.max(e, 0), m.ex); };
+        const cur = new Float64Array(n), vgk = new Float64Array(n);
+        for (let i = 0; i < n; i++) { vgk[i] = vg[i] - vk[i]; cur[i] = ip(vp[i] - vk[i], vgk[i]); }
+        const iq = median(cur), st = new Uint8Array(n); let rMin = Infinity, gMax = -Infinity, gc = 0;
+        for (let i = 0; i < n; i++) {
+          const r = iq > 0 ? cur[i] / iq : 1; rMin = Math.min(rMin, r); gMax = Math.max(gMax, vgk[i]);
+          const g = vgk[i] > 0.2 ? 2 : vgk[i] > -0.1 ? 1 : 0; if (g === 2) gc++;
+          st[i] = Math.max(g, r < 0.05 ? 2 : r < 0.25 ? 1 : 0);
+        }
+        finish(part, 'triode', st, Math.min(-0.1 - gMax, rMin - 0.05), (s, f) => s === 'clip' ? (gc ? `The grid rises above the cathode and draws current, flattening the tops (${pct(f)} of the note).` : `Cuts off on part of each cycle: plate current drops to ${pct(rMin)} of rest.`)
+          : s === 'near' ? (gMax > -0.1 ? `The grid comes within ${W.formatVolts(Math.max(0, -gMax))} of the cathode: about to draw grid current.` : `Plate current drops to ${pct(rMin)} of rest on peaks: close to cutting off.`)
+          : `Works in its linear range.`);
+      } else if (t === 'ota') {
+        const a = pinV(part, '3'), b = pinV(part, '2'), st = new Uint8Array(n); let pk = 0;
+        for (let i = 0; i < n; i++) { const d = Math.abs(a[i] - b[i]); pk = Math.max(pk, d); st[i] = d > 0.1 ? 2 : d > 0.03 ? 1 : 0; }
+        finish(part, 'ota', st, 0.1 - pk, (s) => s === 'ok' ? `Input difference stays small (${(pk * 1000).toFixed(0)} mV peak), so it works linearly.`
+          : `Input difference reaches ${(pk * 1000).toFixed(0)} mV peak; an OTA input starts squashing above about 30 mV${s === 'clip' ? ' and is clipping hard here' : ''}. A bigger input divider keeps it clean.`);
+      } else if (t === 'diode') {
+        const va = pinV(part, 'a'), vk = pinV(part, 'k');
+        const mstr = W.MODELS.diode[part.props.model] || W.MODELS.diode['1N4148'];
+        const is = modelParam(mstr, 'IS', 1e-14), nn = modelParam(mstr, 'N', 1);
+        const sense = getI && getI(part);
+        const st = new Uint8Array(n); let iPk = 0;
+        for (let i = 0; i < n; i++) {
+          const id = sense ? sense[i] : is * (Math.exp(Math.min(40, (va[i] - vk[i]) / (nn * VT))) - 1);
+          iPk = Math.max(iPk, id); st[i] = id > 1e-5 ? 2 : id > 1e-6 ? 1 : 0;
+        }
+        const ac = (x) => pp(x) > 0.02;
+        const anti = doc.parts.some((q) => q !== part && q.type === 'diode' && netName(q, 'a') === netName(part, 'k') && netName(q, 'k') === netName(part, 'a'));
+        const role = netIsRail(part, 'a') || netIsRail(part, 'k') ? 'supply' : !ac(va) && !ac(vk) ? 'idle' : anti || !ac(va) || !ac(vk) ? 'clipper' : 'signal';
+        const byDesign = role === 'clipper' || role === 'signal';
+        finish(part, 'diode', st, 1e-5 - iPk, (s) => role === 'supply' ? `Supply diode (polarity protection or a rail): not part of the signal.`
+          : role === 'idle' ? `No signal reaches it.`
+          : s === 'clip' ? (role === 'clipper' ? `Conducting on the peaks (up to ${W.formatAmps(iPk)}): these clipping diodes are doing their job.` : `Conducts on part of each cycle (up to ${W.formatAmps(iPk)}), which is how it shapes the signal (as a rectifier or series clipper does).`)
+          : s === 'near' ? `Just starting to conduct on the peaks (${W.formatAmps(iPk)}): gently rounding them.`
+          : `Not conducting: the signal is too small to reach it${role === 'clipper' ? ', so it isn\'t clipping yet' : ''}.`,
+        { role, byDesign });
+      }
+    }
+    const clips = out.filter((p) => p.status === 'clip' && p.firstClipTime !== null && p.role !== 'supply');
+    const byT = (a, b) => a.firstClipTime - b.firstClipTime || b.clipFraction - a.clipFraction;
+    const first = clips.slice().sort(byT)[0] || null;
+    const faults = clips.filter((p) => !p.byDesign).sort(byT);
+    const firstFault = faults[0] || null;
+    const near = out.filter((p) => p.status === 'near' && !p.byDesign);
+    const designed = clips.filter((p) => p.byDesign);
+    let summary;
+    if (!clips.length) summary = near.length ? `Nothing clips on the test note; closest to its limits: ${near.map((p) => p.name).join(', ')}.` : 'Nothing clips on the test note: every part stays inside its limits.';
+    else {
+      const bits = [];
+      if (firstFault) bits.push(`${firstFault.name} clips first (${firstFault.detail.charAt(0).toLowerCase() + firstFault.detail.slice(1).replace(/\.$/, '')})` + (faults.length > 1 ? `; also clipping: ${faults.slice(1).map((p) => p.name).join(', ')}` : '') + '.');
+      const dio = designed.filter((p) => p.kind === 'diode'), sw = designed.filter((p) => p.kind !== 'diode');
+      const list = (a) => a.map((p) => p.name).join(', '), are = (a) => (a.length > 1 ? 'are' : 'is');
+      if (dio.length) bits.push(`${list(dio)} ${are(dio)} conducting as designed (clipping or rectifying)${firstFault && first && first.kind === 'diode' ? ', starting before ' + firstFault.name : ''}.`);
+      if (sw.length) bits.push(`${list(sw)} ${are(sw)} switching between ${sw.length > 1 ? 'their' : 'its'} limits as designed (oscillator or comparator).`);
+      summary = bits.join(' ');
+    }
+    const byId = {};
+    for (const p of out) byId[p.id] = p;
+    return { parts: out, byId, first, firstFault, summary, window: n ? [time[0], time[n - 1]] : [0, 0] };
+  }
+
+  W.clipReport = function (doc, built, result) {
+    if (!built || !built.conn || !result || !result.data) return null;
+    const vecs = new Map();
+    for (const d of result.data) vecs.set(d.name.toLowerCase(), d.values);
+    const time = vecs.get('time');
+    if (!time) return null;
+    const getV = (net) => vecs.get(`v(${String(net).toLowerCase()})`) || null;
+    const getI = (part) => { const s = built.ctx && built.ctx.sense && built.ctx.sense[part.id]; return s ? vecs.get(`i(${s.toLowerCase()})`) || null : null; };
+    return clipCore(doc, built.conn, built.rails, getV, Array.from(time, (x) => (typeof x === 'object' ? x.real : x)), getI);
+  };
+  W.clipReportNodes = function (doc, nodes, rate, from = 0, to = Infinity) {
+    const conn = W.connect(doc), rails = W.railsFor(doc);
+    const any = Object.values(nodes)[0]; if (!any) return null;
+    const a = Math.max(0, Math.round(from * rate)), b = Math.min(any.length, Math.round(to * rate) || any.length);
+    const time = new Float64Array(b - a).map((_, i) => (a + i) / rate);
+    const getV = (net) => { const v = nodes[String(net).toLowerCase()]; return v ? v.subarray(a, b) : null; };
+    return clipCore(doc, conn, rails, getV, time, null);
+  };
+
   // Turn simulator errors into plain English.
   W.explainSimError = function (errors, built) {
     const text = (errors || []).join('\n');

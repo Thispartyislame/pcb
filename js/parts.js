@@ -79,10 +79,42 @@ Rout o out 50
 Iq vcc vee ${num(m.iq || 1.4e-3)}
 .ends`;
 
+  // What drives the guitar input: a passive pickup's resistance and inductance (typical values), or
+  // an ideal source (a buffered pedal or active guitar in front).
+  const SOURCES = {
+    'Guitar, single coil (6k8 + 2.5 H)': { r: 6800, l: 2.5 },
+    'Guitar, humbucker (10k + 4 H)': { r: 10000, l: 4 },
+    'Buffer or active guitar (ideal)': null,
+  };
+  W.INPUT_SOURCES = SOURCES;
+
   // ---------- helpers ----------
   const opts = (kind) => Object.keys(MODELS[kind]);
   const sname = (s) => String(s).replace(/[^A-Za-z0-9_]/g, '_');
   const modelName = (kind, key) => 'M_' + kind + '_' + sname(key);
+  // Part-to-part tolerance (simulator realism): real diodes of one type are never perfectly matched,
+  // and a perfectly matched clipping pair gives only odd harmonics. Each diode gets a small, fixed
+  // offset of its saturation current (about +-20%) and emission coefficient (+-1%) worked out from its
+  // NAME (not a random number), so the same circuit always sounds the same, and a SPICE export (which
+  // carries each diode's own .model line) and re-import give identical results. W.TOLERANCE = false
+  // turns it off.
+  W.TOLERANCE = true;
+  function tolOf(name) {
+    let h = 2166136261;
+    for (const c of String(name).toUpperCase()) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619) >>> 0; }
+    h = Math.imul(h ^ (h >>> 15), 2246822519) >>> 0; h = Math.imul(h ^ (h >>> 13), 3266489917) >>> 0; h = (h ^ (h >>> 16)) >>> 0;
+    return [((h & 0xffff) / 0xffff) * 2 - 1, ((h >>> 16) / 0xffff) * 2 - 1];
+  }
+  W.diodeTolerance = (name) => { const [a, b] = tolOf(sname(name)); return { is: Math.exp(0.2 * a), n: 1 + 0.01 * b }; };
+  function useDiodeModel(ctx, p) {
+    const key = MODELS.diode[p.props.model] ? p.props.model : Object.keys(MODELS.diode)[0];
+    if (!W.TOLERANCE || (ctx.opts && ctx.opts.noTolerance)) return useModel(ctx, 'diode', key);
+    const t = W.diodeTolerance(p.name), base = MODELS.diode[key];
+    const sc = (k, f) => (str) => str.replace(new RegExp('\\b' + k + '=([-\\d.eE+]+)([a-zA-Z]*)'), (_, v, u) => `${k}=${num(W.parseValue(v + u) * f)}`);
+    const n = modelName('diode', key) + '_' + sname(p.name);
+    ctx.models[n] = `.model ${n} ${sc('N', t.n)(sc('IS', t.is)(base))}`;
+    return n;
+  }
   function useModel(ctx, kind, key) {
     // a file from elsewhere may name a model this library doesn't have: use the default rather than crash
     if (!MODELS[kind][key]) key = Object.keys(MODELS[kind])[0];
@@ -190,7 +222,7 @@ Iq vcc vee ${num(m.iq || 1.4e-3)}
         L(-20, 0, -7, 0) + P('M-7 -8L7 0L-7 8Z', 'fill') + L(7, -8, 7, 8) + L(7, 0, 20, 0) +
         (String(p.props.model).startsWith('LED') ? P('M2 -10l5 -7M5 -16l2 -1l0 2M7 -9l5 -7M10 -15l2 -1l0 2') : ''),
       emit: (p, N, ctx) => {
-        const m = useModel(ctx, 'diode', p.props.model);
+        const m = useDiodeModel(ctx, p);
         if (ctx.opts && ctx.opts.noSense) return [`D${p.name} ${N('a')} ${N('k')} ${m}`];
         const s = 'xs_' + sname(p.name);
         ctx.sense[p.id] = 'vs_' + sname(p.name);
@@ -275,6 +307,7 @@ Iq vcc vee ${num(m.iq || 1.4e-3)}
       props: [
         { k: 'level', label: 'Signal level (peak)', type: 'value', def: '100m', unit: 'V' },
         { k: 'freq', label: 'Test note', type: 'value', def: '220', unit: 'Hz' },
+        { k: 'source', label: 'Plugged into it', type: 'select', options: Object.keys(SOURCES), def: Object.keys(SOURCES)[0] },
       ],
       netName: 'in',
       text: () => '',
@@ -284,8 +317,18 @@ Iq vcc vee ${num(m.iq || 1.4e-3)}
       emit: (p, N, ctx) => {
         const a = W.parseValue(p.props.level), f = W.parseValue(p.props.freq);
         ctx.inputNet = N('o');
-        if (ctx.opts && ctx.opts.inputPwl) return [`V${p.name} ${N('o')} 0 PWL(${ctx.opts.inputPwl})`];
-        return [`V${p.name} ${N('o')} 0 DC 0 AC 1 SIN(0 ${num(isFinite(a) ? a : 0.1)} ${num(isFinite(f) ? f : 220)})`];
+        // the guitar is not an ideal voltage source: its pickup has resistance and inductance, which
+        // matters for pedals with a low input impedance (fuzz, treble booster). The signal level is
+        // the pickup's own voltage; graphs and readings use the voltage at the jack.
+        const src = p.props.source in SOURCES ? SOURCES[p.props.source] : SOURCES[Object.keys(SOURCES)[0]];
+        const at = src ? `${p.name}_s` : N('o');
+        const sig = ctx.opts && ctx.opts.inputPwl ? `PWL(${ctx.opts.inputPwl})` : `DC 0 AC 1 SIN(0 ${num(isFinite(a) ? a : 0.1)} ${num(isFinite(f) ? f : 220)})`;
+        const lines = [`V${p.name} ${at} 0 ${sig}`];
+        if (src) {
+          const ic = ctx.opts && ctx.opts.lIc && ctx.opts.lIc[('l' + p.name + '_s').toLowerCase()];
+          lines.push(`R${p.name}_s ${at} ${p.name}_l ${num(src.r)}`, `L${p.name}_s ${p.name}_l ${N('o')} ${num(src.l)}${ic != null ? ` IC=${num(ic)}` : ''}`);
+        }
+        return lines;
       },
     },
     output: {

@@ -20,7 +20,9 @@ module.exports = {
     ['capacitor', 'C5', 240, 380, 0, { value: '2.2u' }],
     ['opamp', 'IC3', 240, 440, 0, { model: 'TL072' }],
     ['resistor', 'R12', 80, 430, 0, { value: '47k' }],
-    ['pot', 'VR1', 160, 380, 0, { value: '500k', taper: 'A (log)', pos: 0.5, knobName: 'Rate' }],
+    // Rate: the active part of the pot is pin 2 to pin 3 (shrinks as the knob turns up = faster), with a
+    // reverse-log taper so the speed rises evenly across the turn (drawn mirrored)
+    ['pot', 'VR1', 160, 380, 0, { value: '500k', taper: 'C (reverse log)', pos: 0.5, knobName: 'Rate' }, true],
     ['resistor', 'R5', 360, 470, 0, { value: '10k' }],
     ['opamp', 'IC4', 460, 460, 0, { model: 'TL072' }],
     ['resistor', 'R6', 460, 530, 0, { value: '22k' }],
@@ -40,10 +42,11 @@ module.exports = {
     ['R8.2', 'R9.2', 'IC2.-', 'R10.1'], ['R10.2', 'IC2.o', 'C4.1'], ['IC2.+', '#VREF'],
     ['C4.2', 'R11.1', 'J2.i'], ['R11.2', '#GND'],
     // LFO: integrator IC3 + Schmitt trigger IC4
-    ['IC3.-', 'C5.1', 'VR1.2', 'VR1.3'], ['C5.2', 'IC3.o', 'R5.1', 'VR2.1'], ['IC3.+', '#VREF'],
-    ['VR1.1', 'R12.2'], ['R12.1', 'IC4.o', 'R6.2'],
+    ['IC3.-', 'C5.1', 'VR1.1', 'VR1.2'], ['C5.2', 'IC3.o', 'R5.1', 'VR2.3'], ['IC3.+', '#VREF'],
+    ['VR1.3', 'R12.2'], ['R12.1', 'IC4.o', 'R6.2'],
     ['R5.2', 'R6.1', 'IC4.+'], ['IC4.-', '#VREF'],
-    ['VR2.3', '#VREF'], ['VR2.2', 'R13.1'], ['R13.2', 'R14.1', 'U1.cv'], ['R14.2', '#GND'],
+    // Depth: LFO on pin 3, so turning it up gives more sweep
+    ['VR2.1', '#VREF'], ['VR2.2', 'R13.1'], ['R13.2', 'R14.1', 'U1.cv'], ['R14.2', '#GND'],
     ['R15.1', '#+9'], ['R15.2', 'R16.1', 'C6.1', '#VREF'], ['R16.2', '#GND'], ['C6.2', '#GND'],
   ],
 };

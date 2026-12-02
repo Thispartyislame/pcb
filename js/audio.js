@@ -75,9 +75,11 @@
     G: [43, 47, 50, 55, 59, 67], C: [48, 52, 55, 60, 64], D: [50, 57, 62, 66], Am: [45, 52, 57, 60, 64], Em: [40, 47, 52, 55, 59, 64],
     E5: [40, 47, 52], A5: [45, 52, 57], D5: [50, 57, 62], G5: [43, 50, 55], C5: [48, 55, 60], F5: [41, 48, 53],
   };
+  // loop: seconds of a short musical phrase at the start (a bar, two chords...), used by the pedal
+  // view so the first sound and every knob change render quickly
   const CLIPS = [
     {
-      id: 'riff', name: 'Power-chord riff', secs: 6.2,
+      id: 'riff', name: 'Power-chord riff', secs: 6.2, loop: 2.05,
       make(o, r) {
         const q = 0.25; let t = 0.05;
         for (let bar = 0; bar < 2; bar++) {
@@ -90,7 +92,7 @@
       },
     },
     {
-      id: 'chords', name: 'Open chords, strummed', secs: 6.6,
+      id: 'chords', name: 'Open chords, strummed', secs: 6.6, loop: 2.13,
       make(o, r) {
         let t = 0.05; const q = 0.4;
         for (const c of ['G', 'C', 'D', 'G']) {
@@ -103,7 +105,7 @@
       },
     },
     {
-      id: 'lead', name: 'Single-note lead', secs: 6,
+      id: 'lead', name: 'Single-note lead', secs: 6, loop: 2.3,
       make(o, r) {
         const ph = [[57, 0.25], [60, 0.25], [62, 0.25], [64, 0.5], [67, 0.25], [69, 0.75], [67, 0.25], [64, 0.25], [62, 0.5], [60, 0.25], [57, 1.0], [64, 0.25], [62, 0.25], [60, 0.25], [57, 1.1]];
         let t = 0.05;
@@ -111,7 +113,7 @@
       },
     },
     {
-      id: 'arp', name: 'Clean arpeggio', secs: 6.5,
+      id: 'arp', name: 'Clean arpeggio', secs: 6.5, loop: 3.09,
       make(o, r) {
         let t = 0.05; const q = 0.19;
         for (const c of ['Am', 'C', 'G', 'D']) {
@@ -122,7 +124,7 @@
       },
     },
     {
-      id: 'chug', name: 'Low E chug', secs: 4.4,
+      id: 'chug', name: 'Low E chug', secs: 4.4, loop: 2.05,
       make(o, r) {
         const q = 0.125; let t = 0.05;
         const pat = [1, 0, 0, 1, 0, 0, 1, 0, 1, 0, 0, 1, 0, 0, 2, 2];
@@ -135,7 +137,7 @@
       },
     },
     {
-      id: 'sustain', name: 'Sustained notes', secs: 6,
+      id: 'sustain', name: 'Sustained notes', secs: 6, loop: 2.95,
       make(o, r) { pluck(o, r, 0.05, 57, 2.9, 1, { decay: 0.9993, bright: 0.6 }); pluck(o, r, 3.0, 64, 2.9, 1, { decay: 0.9993, bright: 0.6 }); },
     },
   ];
@@ -177,6 +179,103 @@
     return resample(mono, buf.sampleRate, RATE);
   }
 
+  // ---------------- your own speaker cabinet (impulse response file) ----------------
+  // The designed cabinet (W.dsp.cabIR) is the default. A loaded .wav impulse response replaces it
+  // everywhere the cabinet is used once chosen. Stored at 48 kHz (first channel, silence trimmed,
+  // at most IR_MAX seconds, as loud as the designed cabinet) and remembered in localStorage.
+  const IR_MAX = 0.5, IR_STORE = 'wamplame.cabIR', BUILTIN_CAB = 'Built-in (designed)';
+  const CAB = { ir: null, name: '', note: '', hash: '', use: false, byRate: {}, subs: new Set(), saved: true };
+  const b64 = { enc(f32) { const u = new Uint8Array(f32.buffer, f32.byteOffset, f32.byteLength); let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); },
+    dec(str) { const s = atob(str), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return new Float32Array(u.buffer); } };
+  function irHash(h) { let x = 2166136261 >>> 0; for (let i = 0; i < h.length; i += 7) { x ^= Math.round(h[i] * 1e6) & 0xffff; x = Math.imul(x, 16777619) >>> 0; } return (x >>> 0).toString(36) + h.length; }
+  // first channel at 48 kHz -> trimmed, capped, faded and level-matched impulse response
+  function prepareIR(d) {
+    let peak = 0, pk = 0;
+    for (let i = 0; i < d.length; i++) { const a = Math.abs(d[i]); if (a > peak) { peak = a; pk = i; } }
+    if (!(peak > 1e-5)) throw new Error('That file is silent, so there is no cabinet sound in it.');
+    // leading silence adds delay (and latency when playing live): start just before the sound does
+    let a = 0; while (a < pk && Math.abs(d[a]) < peak * 0.01) a++;
+    a = Math.max(0, a - 16);
+    // trailing silence: stop where it has died away to -60 dB of the peak, and at IR_MAX seconds
+    let e = d.length - 1; while (e > pk && Math.abs(d[e]) < peak * 1e-3) e--;
+    e = Math.min(e + 1, a + Math.round(IR_MAX * RATE), d.length);
+    const h = Float32Array.from(d.subarray(a, e));
+    const fade = Math.min(h.length >> 2, Math.round(0.005 * RATE));
+    for (let i = 0; i < fade; i++) h[h.length - 1 - i] *= 0.5 - 0.5 * Math.cos((Math.PI * i) / fade);
+    const ref = W.dsp.bandPower(W.dsp.designedCabIR(RATE), RATE), mine = W.dsp.bandPower(h, RATE);
+    if (!(mine > 1e-14)) throw new Error('That file has almost no sound in the guitar range (150 Hz to 5 kHz), so it does not look like a speaker cabinet.');
+    const g = Math.sqrt(ref / mine);
+    for (let i = 0; i < h.length; i++) h[i] *= g;
+    return h;
+  }
+  function wavInfo(bytes) {
+    // the sample rate and format from a WAV header, only to tell the user what was converted
+    const v = new DataView(bytes);
+    if (bytes.byteLength < 44 || v.getUint32(0) !== 0x52494646 || v.getUint32(8) !== 0x57415645) return null;
+    for (let o = 12; o + 8 <= bytes.byteLength;) {
+      const id = v.getUint32(o), len = v.getUint32(o + 4, true);
+      if (id === 0x666d7420) return { ch: v.getUint16(o + 10, true), rate: v.getUint32(o + 12, true), bits: v.getUint16(o + 22, true), fmt: v.getUint16(o + 8, true) };
+      o += 8 + len + (len & 1);
+    }
+    return null;
+  }
+  function cabChanged() { for (const cb of CAB.subs) try { cb(W.cab.get()); } catch (e) { console.error(e); } }
+  function cabSave() {
+    try {
+      if (!CAB.ir) localStorage.removeItem(IR_STORE);
+      else localStorage.setItem(IR_STORE, JSON.stringify({ name: CAB.name, note: CAB.note, use: CAB.use, data: b64.enc(CAB.ir) }));
+      CAB.saved = true;
+    } catch { CAB.saved = false; }
+  }
+  function setIR(h, name, note) { CAB.ir = h; CAB.name = name; CAB.note = note || ''; CAB.hash = irHash(h); CAB.byRate = { [RATE]: h }; CAB.use = true; }
+  try {
+    const st = JSON.parse(localStorage.getItem(IR_STORE) || 'null');
+    if (st && st.data) { setIR(b64.dec(st.data), st.name || 'Cabinet IR', st.note); CAB.use = st.use !== false; }
+  } catch {}
+  W.cab = {
+    // { kind: 'builtin' | 'file', name, file (name of the loaded file, even while the built-in one is in use), seconds, note, saved }
+    get: () => ({ kind: CAB.use && CAB.ir ? 'file' : 'builtin', name: CAB.use && CAB.ir ? CAB.name : BUILTIN_CAB, file: CAB.ir ? CAB.name : null, seconds: CAB.ir ? CAB.ir.length / RATE : 0, note: CAB.note, saved: CAB.saved }),
+    name: () => (CAB.use && CAB.ir ? CAB.name : BUILTIN_CAB),
+    hasFile: () => !!CAB.ir,
+    // goes into every cache key that covers the amp/cabinet sound
+    key: () => (CAB.use && CAB.ir ? 'ir:' + CAB.hash : 'designed'),
+    // the impulse response at a sample rate, or null when the designed cabinet is in use
+    ir(rate) {
+      if (!CAB.use || !CAB.ir) return null;
+      rate = Math.round(rate || RATE);
+      return CAB.byRate[rate] || (CAB.byRate[rate] = W.dsp.resampleSync(CAB.ir, RATE, rate, true));
+    },
+    async loadFile(file) {
+      if (!file) throw new Error('No file chosen.');
+      if (file.size > 25e6) throw new Error(`"${file.name}" is ${(file.size / 1e6).toFixed(0)} MB. A cabinet impulse response is a short recording (usually well under 1 MB).`);
+      const bytes = await file.arrayBuffer();
+      const info = wavInfo(bytes);
+      let buf;
+      // decoding in a 48 kHz context converts any sample rate to 48 kHz
+      try { buf = await new OfflineAudioContext(1, 1, RATE).decodeAudioData(bytes.slice(0)); }
+      catch { throw new Error(`"${file.name}" isn't an audio file this browser can read. Cabinet impulse responses are usually .wav files.`); }
+      if (buf.duration > 10) throw new Error(`"${file.name}" is ${buf.duration.toFixed(0)} seconds long. A cabinet impulse response is a click-like recording, usually under a second: this looks like music or a long recording instead.`);
+      const h = prepareIR(buf.getChannelData(0));
+      const parts = [];
+      if (info && info.rate && info.rate !== RATE) parts.push(`converted from ${info.rate / 1000} kHz`);
+      if (buf.numberOfChannels > 1 || (info && info.ch > 1)) parts.push('first channel used');
+      if (buf.duration > IR_MAX + 0.02 && h.length >= IR_MAX * RATE - 1) parts.push(`shortened to ${IR_MAX} s`);
+      setIR(h, file.name.replace(/\.(wav|wave|aiff?|flac)$/i, ''), parts.join(', '));
+      cabSave(); cabChanged();
+      return W.cab.get();
+    },
+    // 'builtin' or 'file' (keeps a loaded file so you can switch back and forth)
+    use(kind) {
+      const u = kind === 'file' && !!CAB.ir;
+      if (u === CAB.use) return;
+      CAB.use = u; cabSave(); cabChanged();
+    },
+    // forget the loaded file and go back to the designed cabinet
+    clear() { const had = !!CAB.ir; CAB.ir = null; CAB.name = ''; CAB.note = ''; CAB.hash = ''; CAB.byRate = {}; CAB.use = false; cabSave(); if (had) cabChanged(); },
+    onChange(cb) { CAB.subs.add(cb); return () => CAB.subs.delete(cb); },
+    BUILTIN: BUILTIN_CAB,
+  };
+
   // ---------------- circuit rendering (chunked transient) ----------------
   // opts.allNodes: also return every node's waveform ({ out, nodes: { name: Float32Array } }, 48 kHz only)
   W.renderCircuit = async function (doc, volts, quality, onProgress, isCancelled, opts = {}) {
@@ -192,24 +291,35 @@
     const D = delaySetup(doc, pre, n);
     W.__lastDelay = D;
     let icLine = null, lIc = null; // node voltages and coil currents carried from one chunk to the next
-    // Start from the resting state nudged by 1 mV on every node. A real pedal gets this from noise at
-    // power-on; without it an oscillator (like a chorus or phaser LFO) can sit balanced and never start.
-    let startIc = null;
+    // Start from the resting state (.op) nudged by 1 uV on every node of the drawing. A real pedal
+    // gets this from noise at power-on; without it an oscillator (like a chorus or phaser LFO) can sit
+    // balanced and never start. The first chunk uses 'uic' with every node (internal ones too, not
+    // nudged) and every coil current from the .op: without 'uic' ngspice works out its own transient
+    // operating point, which can fail ("gmin stepping failed") where .op succeeds, and then the
+    // render starts from about 0 V and drifts for a second while bias networks charge.
+    // (1 uV: enough to start an LFO; the 1 mV used before made high-gain pedals thump at the start,
+    // about 0.2 V at the output of the dual-peak.)
+    const NUDGE = 1e-6;
+    let startIc = null, startLIc = null;
     {
       const op = await W.sim.run(pre.netlist);
       if (op.result) {
         const skip = new Set(['0', String(pre.ctx.inputNet).toLowerCase()]);
         const railNets = new Set(pre.conn.nets.filter((x) => x.rails && x.rails.size).map((x) => x.name.toLowerCase()));
-        // only nets of the drawing (not parts' internal nodes), and none touching a coil: forcing two
-        // different voltages across an inductor (a DC short) blows up the starting point
+        // only nets of the drawing (not parts' internal nodes) are nudged, and none touching a coil:
+        // two different voltages across an inductor (a DC short) blow up the starting point
         const real = new Set(pre.conn.nets.map((x) => x.name.toLowerCase()));
         for (const p of doc.parts) if (p.type === 'inductor' || p.type === 'xfmr') for (const q of W.PARTS[p.type].pins) { const x = pre.conn.pinNet.get(p.id + ':' + q.n); if (x) skip.add(x.name.toLowerCase()); }
         const ic = [];
         let k = 0;
+        startLIc = {};
         for (const d of op.result.data) {
+          const li = d.name.match(/^i\((l[^)]*)\)$/i);
+          if (li) { startLIc[li[1].toLowerCase()] = d.values[0]; continue; }
           const m = d.name.match(/^v\((.+)\)$/i);
-          if (!m || !real.has(m[1].toLowerCase()) || skip.has(m[1].toLowerCase()) || railNets.has(m[1].toLowerCase())) continue;
-          ic.push(`v(${m[1]})=${W.spiceNum(d.values[0] + (k++ % 2 ? 1e-3 : -1e-3))}`);
+          if (!m || !Number.isFinite(d.values[0])) continue;
+          const nm = m[1].toLowerCase(), nudge = real.has(nm) && !skip.has(nm) && !railNets.has(nm);
+          ic.push(`v(${m[1]})=${(d.values[0] + (nudge ? (k++ % 2 ? NUDGE : -NUDGE) : 0)).toPrecision(12)}`);
         }
         if (ic.length) startIc = '.ic ' + ic.join(' ');
       }
@@ -225,10 +335,16 @@
       let result, b, pass = 0;
       for (;;) {
         const delayOut = D ? D.outputs(st, ln, s, rate) : null;
-        b = W.build(doc, `.tran ${W.spiceNum(1 / rate)} ${W.spiceNum(ln / rate)} 0 ${W.spiceNum(1 / rate)}${icLine ? ' uic' : ''}`, { inputPwl, interp: true, ic: icLine || startIc, lIc: icLine ? lIc : null, delayOut: delayOut && delayOut.pwl, reltol: opts.reltol || W.__reltol });
+        b = W.build(doc, `.tran ${W.spiceNum(1 / rate)} ${W.spiceNum(ln / rate)} 0 ${W.spiceNum(1 / rate)}${icLine || startIc ? ' uic' : ''}`, { inputPwl, interp: true, ic: icLine || startIc, lIc: icLine ? lIc : startLIc, delayOut: delayOut && delayOut.pwl, reltol: opts.reltol || W.__reltol });
         const r = await W.sim.run(b.netlist);
         if (!r.result) throw new Error(W.explainSimError(r.errors, b).text);
         result = r.result; pass++;
+        // with 'uic' ngspice solves no operating point, so the results start one step after t = 0.
+        // Later chunks don't need t = 0 (it is in their overlap); the first one copies its first step there.
+        if (s === 0 && startIc) {
+          const t0 = result.data.find((d) => d.name.toLowerCase() === 'time');
+          if (t0 && t0.values.length && t0.values[0] > 0) for (const d of result.data) { const v = Array.from(d.values); v.unshift(d === t0 ? 0 : v[0]); d.values = v; }
+        }
         if (D) D.passes.push(pass);
         if (!D || !D.record(result, st, s, len, rate) || pass >= D.maxPass) break;
       }
@@ -434,6 +550,9 @@
         ${Object.entries(BUILTIN_AMPS).map(([k, a]) => `<option value="${k}"${k === 'clean' ? ' selected' : ''}>${a.name}</option>`).join('')}<option value="direct">No amp (raw pedal output, sounds harsh)</option><option value="nam">Your amp model (.nam)</option></select></label>
       <div id="au-nam-row" class="au-file" hidden><button id="au-nam-btn">Load .nam file</button><span id="au-nam-name" class="muted small"></span></div>
       <div id="au-cab-row" hidden><label class="chk"><input type="checkbox" id="au-cab" checked> Add a speaker cabinet (turn off if your model already includes one)</label></div>
+      <div class="field au-cabsel"><span>Cabinet</span><div class="au-file"><select id="au-cabsel" aria-label="Speaker cabinet"><option value="builtin">Built-in (designed)</option><option value="file">Your IR file…</option></select><button id="au-ir-btn">Load .wav</button></div>
+        <span id="au-ir-name" class="muted small"></span></div>
+      <input type="file" id="au-ir" accept=".wav,.wave,audio/wav,audio/x-wav,audio/*" hidden>
       <label class="chk au-room"><input type="checkbox" id="au-room" checked> Room sound (a little natural space)</label>
       <input type="file" id="au-nam" accept=".nam,.json" hidden>
       <label class="field"><span>Amp input level <b id="au-trim-v">0 dB</b></span><div class="knob"><input type="range" id="au-trim" min="-24" max="24" step="1" value="0"></div></label>
@@ -456,7 +575,7 @@
   }
   const docKey = () => JSON.stringify({ p: W.app.doc.parts, w: W.app.doc.wires, pw: W.app.doc.power, c: W.app.doc.customPower });
   const srcKey = () => [$('#au-src').value, $('#au-src').value === 'file' ? S.fileName : '', $('#au-level').value, $('#au-q').value].join('|');
-  const ampKey = () => [$('#au-amp').value, $('#au-trim').value, S.nam ? S.nam.name : '', $('#au-room').checked, $('#au-cab').checked].join('|');
+  const ampKey = () => [$('#au-amp').value, $('#au-trim').value, S.nam ? S.nam.name : '', $('#au-room').checked, $('#au-cab').checked, W.cab.key()].join('|');
 
   async function getInput() {
     const lvl = +$('#au-level').value;
@@ -588,6 +707,28 @@
     $('#au-vol').addEventListener('input', () => { if (S.playing) S.playing.g.gain.value = Math.pow(+$('#au-vol').value / 100, 2) * (S.norm || 1); });
     $('#au-room').addEventListener('change', () => { msg('Press Render to hear the change.'); W.liveRebuildChain && W.liveRebuildChain(); });
     $('#au-guitar').addEventListener('click', () => W.openGuitar());
+    // cabinet: designed one, or the user's impulse response file
+    const showCab = () => {
+      const c = W.cab.get();
+      $('#au-cabsel').value = c.kind;
+      $('#au-ir-name').textContent = c.file ? (c.kind === 'file' ? 'Using ' : 'Loaded: ') + c.file + (c.note ? ` (${c.note})` : '') + (c.saved ? '' : ' (too big to remember for next time)') : '';
+    };
+    showCab();
+    W.cab.onChange(() => { showCab(); if (S.result) msg('The cabinet changed. Press Render to hear it.'); W.liveRebuildChain && W.liveRebuildChain(); });
+    $('#au-cabsel').addEventListener('change', () => {
+      if ($('#au-cabsel').value === 'file' && !W.cab.hasFile()) { $('#au-cabsel').value = 'builtin'; $('#au-ir').click(); return; }
+      W.cab.use($('#au-cabsel').value);
+    });
+    $('#au-ir-btn').addEventListener('click', () => $('#au-ir').click());
+    $('#au-ir').addEventListener('change', async (e) => {
+      const f = e.target.files[0]; if (!f) return;
+      e.target.value = '';
+      try {
+        msg('Reading ' + f.name + '…');
+        const c = await W.cab.loadFile(f);
+        msg(`Cabinet "${c.name}" loaded (${Math.round(c.seconds * 1000)} ms${c.note ? ', ' + c.note : ''}). It is used everywhere the cabinet is: here, the pedal view, Compare and live play.`);
+      } catch (err) { msg("That cabinet file couldn't be used: " + err.message, true); }
+    });
     $('#au-wav').addEventListener('click', () => {
       if (!S.result) return;
       const k = (S.norm || 1) * 2, peak = S.result.reduce((m, v) => Math.max(m, Math.abs(v * k)), 0) || 1;

@@ -36,6 +36,10 @@
 
   // ---------- frequency response ----------
   // data: {f:[], db:[]}, snaps:[{f,db,label}], opts:{scale:'auto'|20|40|80, center0:bool}, hoverX
+  // opts.overlay (optional, "What does this knob do?"): {name, now, curves:[{f, db, label}]}, drawn
+  // under the other curves as one blue ramp (CSS --ov0/--ov50/--ov100) with dotted / dashed / solid lines.
+  const OV_STYLE = [['--ov0', [2, 3]], ['--ov50', [7, 4]], ['--ov100', []]];
+  const ovStyle = (i, n) => OV_STYLE[n === 2 ? (i ? 2 : 0) : Math.min(i, 2)];
   W.drawFreq = function (canvas, data, snaps, opts, hoverX) {
     if (!data) return message(canvas, opts.msg || 'Press Run to see the frequency response.');
     const { g, w, h } = setup(canvas);
@@ -43,10 +47,17 @@
     const fx = (f) => L + ((Math.log10(f) - 1) / (Math.log10(20000) - 1)) * (w - L - R);
     const all = [data, ...snaps];
     let lo, hi;
-    const vals = all.flatMap((d) => d.db).filter(isFinite);
+    let vals = all.flatMap((d) => d.db).filter(isFinite);
     const dmin = Math.min(...vals), dmax = Math.max(...vals);
+    const ovc = (opts.overlay && opts.overlay.curves) || [];
+    // knob curves join the auto scale, but one far below (a volume knob at 0) doesn't squash the rest
+    if (ovc.length) {
+      const ovv = ovc.flatMap((d) => d.db).filter((v) => isFinite(v) && v > dmin - 24 && v < dmax + 24);
+      vals = vals.concat(ovv);
+    }
+    const amin = Math.min(...vals), amax = Math.max(...vals);
     if (opts.scale === 'auto') {
-      lo = Math.floor((dmin - 3) / 5) * 5; hi = Math.ceil((dmax + 3) / 5) * 5;
+      lo = Math.floor((amin - 3) / 5) * 5; hi = Math.ceil((amax + 3) / 5) * 5;
       if (hi - lo < 12) { const m = (hi + lo) / 2; lo = m - 6; hi = m + 6; }
     } else {
       const span = +opts.scale;
@@ -81,8 +92,42 @@
       d.f.forEach((f, i) => { const x = fx(f), y = fy(d.db[i]); i ? g.lineTo(x, y) : g.moveTo(x, y); });
       g.stroke(); g.restore();
     };
+    g.lineWidth = 2;
+    const ovLine = (d, i) => { const [c, dash] = ovStyle(i, ovc.length); line(d, css(c), dash); };
+    ovc.forEach(ovLine);
     snaps.forEach((s, i) => line(s, SNAP_COLORS[i % SNAP_COLORS.length], [5, 3]));
     line(data, css('--accent'));
+    // knob legend, top right: a line sample per curve, text in the normal ink
+    let ovBox = null;
+    if (ovc.length) {
+      g.save(); g.setLineDash([]); g.font = '10px system-ui, sans-serif'; g.textAlign = 'left';
+      const rows = ovc.map((d, i) => {
+        const mx = Math.max(...d.db.filter(isFinite)), mn = Math.min(...d.db.filter(isFinite));
+        const off = mx < lo ? ' (below the graph)' : mn > hi ? ' (above the graph)' : '';
+        return { text: `${d.label}${off}`, style: ovStyle(i, ovc.length) };
+      });
+      rows.push({ text: `now (${opts.overlay.now})`, style: ['--accent', []] });
+      const title = `${opts.overlay.name} at:`;
+      const tw = Math.max(g.measureText(title).width, ...rows.map((r) => 26 + g.measureText(r.text).width)) + 12;
+      const bh = 14 + rows.length * 12 + 4;
+      // put the legend in the corner the curves cross least
+      const inBox = (x0, y0) => all.concat(ovc).reduce((n, d) => n + d.f.filter((f, i) => { const x = fx(f), y = fy(d.db[i]); return x >= x0 && x <= x0 + tw && y >= y0 && y <= y0 + bh; }).length, 0);
+      const snapH = snaps.length ? 6 + snaps.length * 12 : 0;
+      const corners = [[w - R - tw - 4, T + 4], [w - R - tw - 4, h - B - bh - 4], [L + 4, h - B - bh - 4], [L + 4, T + 4 + snapH]];
+      let bx = corners[0][0], by = corners[0][1], best = Infinity;
+      for (const [x0, y0] of corners) { if (y0 < T || y0 + bh > h - B) continue; const n = inBox(x0, y0); if (n < best) { best = n; bx = x0; by = y0; } }
+      ovBox = [bx, by, tw, bh];
+      g.globalAlpha = 0.88; g.fillStyle = css('--panel'); g.fillRect(bx, by, tw, bh); g.globalAlpha = 1;
+      g.strokeStyle = css('--line'); g.lineWidth = 1; g.strokeRect(bx + 0.5, by + 0.5, tw - 1, bh - 1);
+      g.fillStyle = css('--muted'); g.fillText(title, bx + 6, by + 12);
+      rows.forEach((r, i) => {
+        const y = by + 24 + i * 12;
+        g.strokeStyle = css(r.style[0]); g.lineWidth = 2; g.setLineDash(r.style[1]);
+        g.beginPath(); g.moveTo(bx + 6, y - 3); g.lineTo(bx + 26, y - 3); g.stroke(); g.setLineDash([]);
+        g.fillStyle = css('--ink'); g.fillText(r.text, bx + 30, y);
+      });
+      g.restore();
+    }
     // legend for snapshots
     g.textAlign = 'left'; g.font = '10px system-ui, sans-serif';
     snaps.forEach((s, i) => { g.fillStyle = SNAP_COLORS[i % SNAP_COLORS.length]; g.fillText('– – ' + s.label, L + 6, T + 12 + i * 12); });
@@ -93,12 +138,16 @@
       const x = fx(data.f[i]), y = fy(data.db[i]);
       g.strokeStyle = css('--muted'); g.setLineDash([2, 2]); g.beginPath(); g.moveTo(x, T); g.lineTo(x, h - B); g.stroke(); g.setLineDash([]);
       g.fillStyle = css('--accent'); g.beginPath(); g.arc(x, y, 3.5, 0, 7); g.fill();
-      const t = `${fmtF(data.f[i])}Hz  ${data.db[i].toFixed(1)} dB`;
+      const lines = [`${fmtF(data.f[i])}Hz  ${data.db[i].toFixed(1)} dB`];
+      ovc.forEach((d) => { const v = d.db[Math.min(i, d.db.length - 1)]; lines.push(`${d.label}: ${isFinite(v) ? v.toFixed(1) : '–'} dB`); });
       g.font = '11px system-ui, sans-serif';
-      const tw = g.measureText(t).width + 10;
+      const tw = Math.max(...lines.map((t) => g.measureText(t).width)) + 10;
       const bx = Math.min(w - R - tw, x + 8);
-      g.fillStyle = css('--panel'); g.fillRect(bx, T + 2, tw, 17);
-      g.fillStyle = css('--ink'); g.textAlign = 'left'; g.fillText(t, bx + 5, T + 14);
+      const hh = 4 + 13 * lines.length;
+      // keep clear of the knob legend when it sits at the top
+      const by = ovBox && ovBox[1] < T + 10 && bx + tw > ovBox[0] && bx < ovBox[0] + ovBox[2] ? h - B - hh - 2 : T + 2;
+      g.fillStyle = css('--panel'); g.fillRect(bx, by, tw, hh);
+      g.fillStyle = css('--ink'); g.textAlign = 'left'; lines.forEach((t, k) => g.fillText(t, bx + 5, by + 12 + k * 13));
     }
   };
 
@@ -145,6 +194,16 @@
       g.stroke();
     }
     g.restore();
+    // "where it clips": a dashed line at the moment the first part clips
+    if (opts.marker && opts.marker.t >= 0 && opts.marker.t <= t1 - t0) {
+      const x = Math.round(tx(t0 + opts.marker.t, t0)) + 0.5, c = css('--err');
+      g.strokeStyle = c; g.lineWidth = 1.5; g.setLineDash([3, 3]);
+      g.beginPath(); g.moveTo(x, T); g.lineTo(x, h - B); g.stroke();
+      g.setLineDash([]); g.fillStyle = c; g.font = '600 10px system-ui, sans-serif';
+      const lw = g.measureText(opts.marker.label).width;
+      g.textAlign = x + 4 + lw > w - R ? 'right' : 'left';
+      g.fillText(opts.marker.label, g.textAlign === 'right' ? x - 4 : x + 4, h - B - 4);
+    }
     g.setLineDash([]); g.textAlign = 'left'; g.font = '10px system-ui, sans-serif';
     let ly = T + 12;
     if (opts.showInput) { g.fillStyle = css('--wire'); g.fillText('– – input', L + 6, ly); ly += 12; }

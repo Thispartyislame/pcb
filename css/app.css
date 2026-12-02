@@ -2,12 +2,17 @@
   --bg: #15171c; --panel: #1d2027; --panel2: #252932; --line: #333845; --ink: #e6e8ee; --muted: #8b92a3;
   --accent: #f2a23a; --accent-ink: #1a1206; --wire: #7fc3ff; --sym: #e6e8ee; --sel: #f2a23a;
   --err: #ff5d5d; --warn: #f5c142; --info: #7f9cff; --ok: #59d18a; --grid: #3a4050; --volt-bg: #12301f; --volt-ink: #8ff0b5;
+  --design: #b48cff;
+  /* "What does this knob do?" curves: one blue ramp, 0% recedes, 100% stands out (checked against the panel colour) */
+  --ov0: #1757ac; --ov50: #338ced; --ov100: #9dc8f7;
   color-scheme: dark;
 }
 :root[data-theme="light"] {
   --bg: #f4f5f7; --panel: #ffffff; --panel2: #eef0f4; --line: #d6d9e0; --ink: #1d2027; --muted: #6a7182;
   --accent: #d9801a; --accent-ink: #fff; --wire: #1f6fd1; --sym: #1d2027; --sel: #d9801a;
   --err: #d22c2c; --warn: #b88400; --info: #3f5fd6; --ok: #1d9a52; --grid: #c3c8d2; --volt-bg: #ddf5e6; --volt-ink: #0f6b36;
+  --design: #7a3fd1;
+  --ov0: #84b9f3; --ov50: #257de0; --ov100: #0f4a96;
   color-scheme: light;
 }
 * { box-sizing: border-box; }
@@ -120,6 +125,8 @@ main { display: grid; grid-template-columns: 190px 1fr 300px; min-height: 0; }
 .btn-pair { display: inline-flex; gap: 6px; }
 .plot-head button, .plot-head select { background: var(--panel2); border: 1px solid var(--line); border-radius: 5px; padding: 2px 7px; font-size: 12px; }
 .plot-read { color: var(--muted); font-variant-numeric: tabular-nums; }
+.cv canvas.stale { opacity: .55; transition: opacity .2s; }
+#freq-knob { max-width: 160px; }
 .chk { display: flex; align-items: center; gap: 3px; color: var(--muted); }
 .plot { grid-template-rows: auto minmax(0, 1fr); }
 .cv { position: relative; min-height: 0; }
@@ -478,8 +485,6 @@ button.brand { background: none; border: 0; padding: 0; cursor: pointer; }
 .lv-more button:disabled { opacity: .45; }
 @media (max-width: 600px) { .lv-playrow { grid-template-columns: 1fr; } }
 .lv-step[hidden], .lv-playrow[hidden], .lv-link[hidden] { display: none; }
-.pv-status { min-height: 1.2em; margin: 6px 0 0; color: var(--accent); }
-.pv-status:empty { display: none; }
 /* keyboard focus on the pedal's SVG controls */
 .gal-item > span[aria-hidden] { display: contents; }
 .pedal-knob:focus, .pedal-switch:focus, .pedal-foot:focus { outline: none; }
@@ -492,3 +497,56 @@ button.brand { background: none; border: 0; padding: 0; cursor: pointer; }
 }
 @keyframes pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(242,162,58,0); } 50% { box-shadow: 0 0 0 6px rgba(242,162,58,.45); } }
 .pulse { animation: pulse .7s ease-in-out 3; }
+
+/* "Where is it clipping?": marks on the drawing (outline style + badge symbol, not colour alone) */
+#l-clip { pointer-events: none; }
+#l-clip.stale { opacity: .45; }
+.clipmark { --c: var(--ok); }
+.clipmark.near { --c: var(--warn); }
+.clipmark.clip { --c: var(--err); }
+.clipmark.design { --c: var(--design); }
+.cm-box { fill: none; stroke: var(--c); stroke-width: .8; opacity: .55; }
+.clipmark.near .cm-box { stroke-width: 1.2; stroke-dasharray: 4 2; opacity: .9; }
+.clipmark.clip .cm-box { stroke-width: 1.8; opacity: 1; fill: color-mix(in srgb, var(--err) 10%, transparent); }
+.clipmark.design .cm-box { stroke-width: 1.2; stroke-dasharray: 1 2; stroke-linecap: round; opacity: .9; }
+.cm-badge { fill: var(--c); stroke: var(--bg); stroke-width: 1; }
+.cm-sym { fill: var(--bg); font: 800 6.5px system-ui, sans-serif; }
+.clipmark.ok .cm-badge { opacity: .8; }
+.clip-tag { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; font-weight: 600; white-space: nowrap; }
+.clip-tag.ok { color: var(--ok); } .clip-tag.near { color: var(--warn); } .clip-tag.clip { color: var(--err); } .clip-tag.design { color: var(--design); }
+.clip-legend { position: absolute; left: 10px; top: 10px; display: flex; flex-wrap: wrap; gap: 4px 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 3px 8px; max-width: calc(100% - 20px); }
+.clip-legend[hidden] { display: none; }
+.clip-detail { margin: 4px 0 8px; font-size: 12.5px; line-height: 1.4; }
+.plot.plot-wave { grid-template-rows: auto auto minmax(0, 1fr); }
+.clip-bar { display: flex; align-items: center; gap: 8px; padding: 0 8px 4px; font-size: 12px; min-width: 0; }
+.clip-chip { flex: none; background: var(--panel2); border: 1px solid var(--line); border-radius: 999px; padding: 1px 9px; font-size: 11.5px; color: var(--muted); }
+.clip-chip::before { content: '○ '; }
+.clip-chip[aria-pressed="true"] { color: var(--ink); border-color: var(--muted); }
+.clip-chip[aria-pressed="true"]::before { content: '● '; }
+.clip-chip:disabled { opacity: .6; }
+.clip-sum { min-width: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.3; color: var(--muted); }
+.clip-bar[data-state="clip"] .clip-sum { color: var(--err); }
+.clip-bar[data-state="near"] .clip-sum { color: var(--warn); }
+@media print { #l-clip, .clip-legend, .clip-bar { display: none !important; } }
+
+/* pedal view: loading line, background hint, tone graph */
+.pv-load { margin: 10px 0 12px; }
+.pv-load[hidden] { display: none; }
+.pv-load-row { display: flex; gap: 8px; align-items: baseline; font-size: 13.5px; margin-bottom: 5px; }
+.pv-load-row span:first-child { flex: 1; min-width: 0; }
+.pv-load-eta { color: var(--muted); font-size: 12.5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.pv-load-track { height: 8px; background: var(--panel2); border-radius: 4px; overflow: hidden; }
+.pv-load-track div { height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+.pv-load[data-kind="wait"] .pv-load-row { font-weight: 700; font-size: 15px; color: var(--accent); }
+.pv-load[data-kind="quiet"] .pv-load-row { color: var(--muted); font-size: 12.5px; }
+.pv-load[data-kind="quiet"] .pv-load-track { height: 3px; }
+.pv-load[data-kind="quiet"] .pv-load-track div { background: var(--muted); }
+.pv-ctrl.pv-waiting .pv-msg:not(.bad) { display: none; }
+.pv-hint { color: var(--muted); margin: 0 0 8px; }
+.pv-hint[hidden] { display: none; }
+.pv-left { display: flex; flex-direction: column; align-items: center; gap: 14px; }
+.pv-graph { width: 340px; max-width: 100%; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 8px 12px; }
+.pv-graph summary { cursor: pointer; font-weight: 600; padding: 2px 0; }
+.pv-graph-cv { position: relative; height: 170px; margin: 6px 0; }
+.pv-graph-cv canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.pv-graph .chk { font-size: 12px; }

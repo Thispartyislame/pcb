@@ -3,7 +3,7 @@
 //        node tests/run-all.js data ui    (some)
 const { spawnSync } = require('child_process');
 const path = require('path');
-const ALL = ['data', 'roundtrip', 'stability', 'ui', 'pedal', 'pedal-cache', 'audio'];
+const ALL = ['data', 'roundtrip', 'stability', 'start-state', 'starters-clean', 'ui', 'knobs', 'clip', 'pedal', 'pedal-ui', 'pedal-cache', 'pedal-playback', 'audio'];
 const pick = process.argv.slice(2).length ? process.argv.slice(2) : ALL;
 let bad = 0;
 for (const t of pick) {
