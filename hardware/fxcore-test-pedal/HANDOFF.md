@@ -15,7 +15,7 @@ The full design spec, review findings, simulation results and sourcing live in t
 | 2. Parts | Done. LCSC numbers on every IC/connector, custom footprints for toggles, pots, jack pads. BOMs in `docs/`. |
 | 3. Layout | **Placement done, routing not started.** 4-layer board, GND plane on In1, panel parts at the drill-template coordinates. DRC clean apart from unrouted nets, cosmetic silkscreen, and 4 hole clearances inside GCT's own USB4105 footprint (0.19 mm vs a 0.25 mm rule). |
 | 4. Checks | To do: KiCad 8+ ERC/DRC, 3D view against the enclosure. |
-| 5. Export | To do: Gerbers, drill, JLC BOM + CPL. |
+| 5. Export | To do: Gerbers, drill, JLC BOM + CPL. FXCore is placed by JLC as a consigned part. |
 
 ## Next: route the board (step 3)
 
@@ -38,7 +38,24 @@ The full design spec, review findings, simulation results and sourcing live in t
 - Run ERC in the schematic and DRC on the board in KiCad 8 or newer (`kicad-cli sch erc`, `kicad-cli pcb drc`).
 - 3D view: pots, toggles and LEDs must line up with `docs/FXCore Test Pedal 1590DD Drill Template.pdf`.
 - Export Gerbers + drill and the CPL (position file) for JLC; the JLC BOM is `docs/fxcore_test_pedal_JLC_BOM.csv`.
-- The FXCore (U1) is not stocked by JLC: consign it or leave it off and hand-solder.
+- The FXCore (U1) must be placed by JLC (no hand-soldering of the 0.5 mm TQFP). It is not in JLC's
+  library and was not found at Mouser or DigiKey (so Global Sourcing can't buy it), so it goes in as a **consigned part** (see "Getting the FXCore placed").
+
+## Getting the FXCore placed
+
+JLC only places parts it has in its warehouse. For a part it can't buy, you consign it:
+1. Buy the FXCore from Experimental Noize (US/Canada; Profusion can't sell there) or an EU reseller.
+   Order the board count plus 2 spares for JLC's attrition. Keep the invoice.
+2. JLCPCB > Parts Manager > Consigned Parts: add "FXCore" (TQFP-64), enter the quantity and the
+   price you actually paid, upload the invoice, and ship the chips to the address JLC gives
+   (overseas shipments go to its Hong Kong warehouse). Use the tracking number in the form.
+3. Wait until the chips show as received in "My Parts Lib". Only then place the PCBA order.
+4. In the BOM step, match line "FXCore (consigned part)" / U1 to your consigned part by hand.
+   The JLC BOM (`docs/fxcore_test_pedal_JLC_BOM.csv`) already lists it with no LCSC number.
+5. Ship the chips in their original sealed packaging.
+
+Fallback: PCBWay "Combo" assembly (you supply some parts, they source the rest) also works, if
+JLC rejects the consignment.
 
 ## Open items before ordering
 

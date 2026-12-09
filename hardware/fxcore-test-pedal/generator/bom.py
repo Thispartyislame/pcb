@@ -18,7 +18,7 @@ HAND = {  # value prefix -> (what to buy, where)
 }
 def kind(p):
     fp = p["fp"]; v = p["value"]
-    if p["value"] == "FXCore": return "hand"
+    if p["value"] == "FXCore": return "jlc"          # consigned: you ship the chips to JLC, they place it
     if fp.startswith(("fxcore_pedal:", "LED_THT:", "Connector_Wire:", "Connector_PinHeader")): return "hand"
     if "LED" in v and fp.startswith("LED_THT"): return "hand"
     return "jlc"
@@ -37,11 +37,11 @@ jlc_rows, full_rows = [], []
 for (v, fp, lcsc, dnp, k), refs in groups.items():
     fpname = fp.split(":")[-1]
     if k == "jlc" and not dnp:
-        jlc_rows.append([v, ",".join(refs), fpname, lcsc])
+        jlc_rows.append([("FXCore (consigned part)" if v == "FXCore" else v), ",".join(refs), fpname, lcsc])
     d, w = hand_desc(byref[refs[0]]) if k == "hand" else ("", "")
-    if v == "FXCore": d, w = "FXCore DSP, TQFP-64", "Experimental Noize (consign to JLC or hand-solder)"
+    if v == "FXCore": d, w = "FXCore DSP, TQFP-64", "Experimental Noize; consign to JLC (send 2 spares)"
     mpn = byref[refs[0]].get("fields", {}).get("MPN", "")
-    who = "not fitted (DNP)" if dnp else ("JLC assembly" if k == "jlc" else "you")
+    who = "not fitted (DNP)" if dnp else ("JLC assembly (you supply the chip)" if v == "FXCore" else ("JLC assembly" if k == "jlc" else "you"))
     full_rows.append([len(refs), ",".join(refs), v, fpname, mpn or d, lcsc, who, w])
 with open(base + "_JLC_BOM.csv", "w", newline="") as f:
     wr = csv.writer(f); wr.writerow(["Comment", "Designator", "Footprint", "LCSC Part #"]); wr.writerows(jlc_rows)

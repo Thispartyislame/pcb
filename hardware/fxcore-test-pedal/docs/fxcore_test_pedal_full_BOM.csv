@@ -51,7 +51,7 @@ Qty,References,Value,Footprint,Part / MPN,LCSC,Placed by,Source
 1,SW6,SW4 footswitch,SolderWire-0.5sqmm_1x02_P4.6mm_D0.9mm_OD2.1mm,"SPST momentary soft-touch footswitch, 12 mm",,you,pedal-parts supplier
 1,SW7,TAP footswitch,SolderWire-0.5sqmm_1x02_P4.6mm_D0.9mm_OD2.1mm,"SPST momentary soft-touch footswitch, 12 mm",,you,pedal-parts supplier
 1,SW8,PROGRAM hex (real code),PinHeader_1x05_P2.54mm_Vertical,"Lorlin BCKS1002RS (16-pos BCD, M10 panel mount) or equivalent real-code hex",,you,RS / Newark
-1,U1,FXCore,TQFP-64_10x10mm_P0.5mm,FXCore,,you,Experimental Noize (consign to JLC or hand-solder)
+1,U1,FXCore,TQFP-64_10x10mm_P0.5mm,FXCore,,JLC assembly (you supply the chip),Experimental Noize; consign to JLC (send 2 spares)
 1,U2,PCM3060PW,TSSOP-28_4.4x9.7mm_P0.65mm,PCM3060PWR,C2651841,JLC assembly,
 1,U3,OPA1679,SOIC-14_3.9x8.7mm_P1.27mm,OPA1679IDR,C2878631,JLC assembly,
 1,U4,MCP2221A-I/SL,SOIC-14_3.9x8.7mm_P1.27mm,MCP2221A-I/SL,C640876,JLC assembly,
