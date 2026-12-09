@@ -1,0 +1,3 @@
+(fp_lib_table
+  (lib (name "fxcore_pedal")(type "KiCad")(uri "${KIPRJMOD}/fxcore_pedal.pretty")(options "")(descr "FXCore pedal panel-part footprints"))
+)

@@ -1,0 +1,9 @@
+* Generic single-supply op-amp: A0=100 dB, GBW ~16 MHz (OPA1679 class),
+* output clamped 0.3 V from each rail. Behavioral, for level/response checks only.
+.subckt OPAMP inp inn out vcc vee
+Rin inp inn 1e12
+Eg n1 0 inp inn 1e5
+R1 n1 n2 1k
+C1 n2 0 1u
+Bo out 0 V = max(min(v(n2), v(vcc)-0.3), v(vee)+0.3)
+.ends

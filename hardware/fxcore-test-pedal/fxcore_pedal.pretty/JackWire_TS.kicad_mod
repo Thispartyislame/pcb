@@ -1,0 +1,8 @@
+(footprint "JackWire_TS" (version 20221018) (generator fxcore_gen) (layer "F.Cu")
+  (attr through_hole)
+  (fp_text reference "REF**" (at 0 -4) (layer "F.SilkS") (effects (font (size 1 1) (thickness 0.15))))
+  (fp_text value "JackWire_TS" (at 0 4) (layer "F.Fab") (effects (font (size 1 1) (thickness 0.15))))
+  (pad "T" thru_hole rect (at -2.3 0) (size 2.1 2.1) (drill 0.9) (layers "*.Cu" "*.Mask"))
+  (pad "S" thru_hole circle (at 2.3 0) (size 2.1 2.1) (drill 0.9) (layers "*.Cu" "*.Mask"))
+  (fp_text user "wire pads: T = tip, S = sleeve" (at 0 6) (layer "Cmts.User") (effects (font (size 0.8 0.8) (thickness 0.12))))
+)

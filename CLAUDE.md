@@ -242,3 +242,7 @@ swings ~8 dB; a burst through the echo repeats every ~180 ms at about 0.36x. UI 
 blocks clicks. Live-model match (sound-based): boosters/overdrive/distortion 93-99%, fuzz ~84%,
 dual-peak ~67%, high-gain metal ~45%.
 (Schematic-from-picture dropped: it needs a paid AI service.)
+
+## Hardware projects
+KiCad hardware lives in `hardware/` and is separate from the app (no app code or tests touch it).
+`hardware/fxcore-test-pedal/`: FXCore patch-testing pedal; start with its HANDOFF.md.
