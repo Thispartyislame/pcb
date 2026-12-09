@@ -61,7 +61,6 @@ JLC rejects the consignment.
 
 - Measure a real Alpha RV16AF-41 pot: footprint assumes its pin row 7.5 mm from the shaft, 5.0 mm pitch.
   Its body height also sets the board depth (12 mm assumed), which sets the USB-C slot height on the template.
-- Measure an FXCore: footprint assumes TQFP-64, 10 x 10 mm, 0.5 mm pitch.
 - FXCore I2S vs left-justified (codec FMT jumper covers both), nCODEC reset polarity, I2CA bit order (jumpers cover both).
 - Configure MCP2221A GP0 as GPIO output, default low, before fitting R7 (0R).
 - LCSC stock for OPA1679, MCP2221A, USB4105 at order time (fallbacks: TL074CDR, MCP2221-I/SL C184842).
