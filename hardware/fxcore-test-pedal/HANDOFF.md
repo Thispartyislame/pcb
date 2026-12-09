@@ -33,11 +33,41 @@ The full design spec, review findings, simulation results and sourcing live in t
    - Decoupling caps within a few mm of their pins (they are placed near, check after routing).
    - Consider a B.Cu GND pour after routing.
 
+## Review round (Dec 9): fixed
+
+Two independent reviews (pin-by-pin netlist; board + manufacturing) plus re-run checks. Fixed:
+- Pots were wired backwards (full clockwise read 0): pin 3 is now +3V3, pin 1 GND.
+- Output mutes: a single 2N7002's body diode clipped the negative half at -0.59 V (simulated with a
+  real MOSFET model). Now a back-to-back 2N7002 pair per output: full +-1.5 V swing, power-up thump < 1 mV.
+- Output bias resistors use VREF buffered by the spare op-amp (U3D) instead of the bare divider.
+- 47k pull-ups on SW0-SW4, TAP, ENABLE, PLL range and I2C address pins, so open = high whatever the
+  FXCore's internal pull-ups are.
+- MCP2221A RST divider 47k/100k (~3.4 V from VBUS); USB activity LED now sinks into GP1.
+- 10 V zener across the reverse-protection P-FET gate-source.
+- Input stage (U3, input RC) moved next to the input jack; the long runs are now low-impedance.
+- Board: jack-wall corners notched 10 x 10 mm for the lid-screw bosses; jack-wall edge 5 mm in;
+  In1.Cu is a power-plane layer, so the autorouter leaves it to GND.
+- USB-C wall slot 13 x 7 mm so a cable overmold passes through and the plug seats in the
+  board-edge receptacle.
+- Rotary moved to y = 50 (clears the input jack/plug); toggles to y = 80 and the SW4 footswitch to
+  x = 100 (>= 25 mm from every footswitch).
+- Capacitor values carry voltage/dielectric; DNP parts are excluded from BOM and position files;
+  smaller reference text.
+Verified against TI's datasheet: all 28 PCM3060 pins, parallel-mode strapping, RST has an internal pull-down.
+
 ## Then (steps 4-5)
 
 - Run ERC in the schematic and DRC on the board in KiCad 8 or newer (`kicad-cli sch erc`, `kicad-cli pcb drc`).
 - 3D view: pots, toggles and LEDs must line up with `docs/FXCore Test Pedal 1590DD Drill Template.pdf`.
 - Export Gerbers + drill and the CPL (position file) for JLC; the JLC BOM is `docs/fxcore_test_pedal_JLC_BOM.csv`.
+  - CPL: `kicad-cli pcb export pos --side front --smd-only --format csv --units mm` (do NOT use
+    `--exclude-fp-th`: it drops J3, which has through-hole shell legs). Rename the columns to
+    Designator, Mid X, Mid Y, Layer, Rotation.
+  - Check every rotation in JLC's placement preview, especially U1-U4, the SOT parts, polarised caps, D4, Y1, J3.
+  - Drill: separate plated and non-plated files. Gerbers: only the copper, mask, silk, paste and Edge.Cuts layers.
+- Panel wiring: solder wires straight into J7 (3PDT), SW8 (rotary), SW6/SW7 and the jack pads. Don't
+  fit pin headers there: a header plus plug is taller than the gap under the lid.
+- Fit the jacks after the board is in (they sit under its jack-wall edge).
 - The FXCore (U1) must be placed by JLC (no hand-soldering of the 0.5 mm TQFP). It is not in JLC's
   library and was not found at Mouser or DigiKey (so Global Sourcing can't buy it), so it goes in as a **consigned part** (see "Getting the FXCore placed").
 
@@ -63,6 +93,11 @@ JLC rejects the consignment.
   Its body height also sets the board depth (12 mm assumed), which sets the USB-C slot height on the template.
 - FXCore I2S vs left-justified (codec FMT jumper covers both), nCODEC reset polarity, I2CA bit order (jumpers cover both).
 - Configure MCP2221A GP0 as GPIO output, default low, before fitting R7 (0R).
+- 1590DD inside: confirm the lid-screw bosses clear the 10 x 10 mm corner notches and the jack-wall
+  edge clears the wall at the board's depth (Hammond drawing not checked).
+- Check the Lorlin rotary body depth and the Taiway/Alpha heights against the 12 mm board depth.
+- Re-check the FXCore custom symbol's 64 pins against the datasheet pin table (the lookup needed approval).
+- JLC BOM: most passives have no LCSC number yet; let JLC's BOM tool match them and check each match.
 - LCSC stock for OPA1679, MCP2221A, USB4105 at order time (fallbacks: TL074CDR, MCP2221-I/SL C184842).
 
 ## How the files are made

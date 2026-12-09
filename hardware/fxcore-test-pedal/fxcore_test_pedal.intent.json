@@ -46,6 +46,20 @@
   "group": "Power"
  },
  {
+  "ref": "D6",
+  "lib_id": "Device:D_Zener",
+  "unit": 1,
+  "fp": "Diode_SMD:D_SOD-123",
+  "nets": {
+   "1": "+9V_P",
+   "2": "PFET_G"
+  },
+  "dnp": false,
+  "value": "BZT52C10 (10V)",
+  "fields": {},
+  "group": "Power"
+ },
+ {
   "ref": "FB1",
   "lib_id": "Device:FerriteBead",
   "unit": 1,
@@ -295,7 +309,7 @@
    "2": "GND"
   },
   "dnp": false,
-  "value": "22uF tantalum",
+  "value": "22uF 10V tantalum",
   "fields": {},
   "group": "Power"
  },
@@ -821,6 +835,146 @@
   "fp": "Resistor_SMD:R_0603_1608Metric",
   "nets": {
    "1": "+3V3",
+   "2": "ENABLE"
+  },
+  "dnp": false,
+  "value": "47k",
+  "fields": {},
+  "group": "FXCore"
+ },
+ {
+  "ref": "R10",
+  "lib_id": "Device:R",
+  "unit": 1,
+  "fp": "Resistor_SMD:R_0603_1608Metric",
+  "nets": {
+   "1": "+3V3",
+   "2": "PLLR0"
+  },
+  "dnp": false,
+  "value": "47k",
+  "fields": {},
+  "group": "FXCore"
+ },
+ {
+  "ref": "R11",
+  "lib_id": "Device:R",
+  "unit": 1,
+  "fp": "Resistor_SMD:R_0603_1608Metric",
+  "nets": {
+   "1": "+3V3",
+   "2": "PLLR1"
+  },
+  "dnp": false,
+  "value": "47k",
+  "fields": {},
+  "group": "FXCore"
+ },
+ {
+  "ref": "R12",
+  "lib_id": "Device:R",
+  "unit": 1,
+  "fp": "Resistor_SMD:R_0603_1608Metric",
+  "nets": {
+   "1": "+3V3",
+   "2": "I2CA0"
+  },
+  "dnp": false,
+  "value": "47k",
+  "fields": {},
+  "group": "FXCore"
+ },
+ {
+  "ref": "R13",
+  "lib_id": "Device:R",
+  "unit": 1,
+  "fp": "Resistor_SMD:R_0603_1608Metric",
+  "nets": {
+   "1": "+3V3",
+   "2": "I2CA1"
+  },
+  "dnp": false,
+  "value": "47k",
+  "fields": {},
+  "group": "FXCore"
+ },
+ {
+  "ref": "R14",
+  "lib_id": "Device:R",
+  "unit": 1,
+  "fp": "Resistor_SMD:R_0603_1608Metric",
+  "nets": {
+   "1": "+3V3",
+   "2": "I2CA2"
+  },
+  "dnp": false,
+  "value": "47k",
+  "fields": {},
+  "group": "FXCore"
+ },
+ {
+  "ref": "R15",
+  "lib_id": "Device:R",
+  "unit": 1,
+  "fp": "Resistor_SMD:R_0603_1608Metric",
+  "nets": {
+   "1": "+3V3",
+   "2": "I2CA3"
+  },
+  "dnp": false,
+  "value": "47k",
+  "fields": {},
+  "group": "FXCore"
+ },
+ {
+  "ref": "R16",
+  "lib_id": "Device:R",
+  "unit": 1,
+  "fp": "Resistor_SMD:R_0603_1608Metric",
+  "nets": {
+   "1": "+3V3",
+   "2": "I2CA4"
+  },
+  "dnp": false,
+  "value": "47k",
+  "fields": {},
+  "group": "FXCore"
+ },
+ {
+  "ref": "R17",
+  "lib_id": "Device:R",
+  "unit": 1,
+  "fp": "Resistor_SMD:R_0603_1608Metric",
+  "nets": {
+   "1": "+3V3",
+   "2": "I2CA5"
+  },
+  "dnp": false,
+  "value": "47k",
+  "fields": {},
+  "group": "FXCore"
+ },
+ {
+  "ref": "R18",
+  "lib_id": "Device:R",
+  "unit": 1,
+  "fp": "Resistor_SMD:R_0603_1608Metric",
+  "nets": {
+   "1": "+3V3",
+   "2": "I2CA6"
+  },
+  "dnp": false,
+  "value": "47k",
+  "fields": {},
+  "group": "FXCore"
+ },
+ {
+  "ref": "R19",
+  "lib_id": "Device:R",
+  "unit": 1,
+  "fp": "Resistor_SMD:R_0603_1608Metric",
+  "nets": {
+   "1": "+3V3",
    "2": "SDA"
   },
   "dnp": false,
@@ -829,7 +983,7 @@
   "group": "FXCore"
  },
  {
-  "ref": "R10",
+  "ref": "R20",
   "lib_id": "Device:R",
   "unit": 1,
   "fp": "Resistor_SMD:R_0603_1608Metric",
@@ -864,9 +1018,9 @@
   "unit": 1,
   "fp": "fxcore_pedal:Pot_Alpha_16mm_RightAngle_P5.00mm",
   "nets": {
-   "1": "+3V3",
+   "1": "GND",
    "2": "POT0",
-   "3": "GND"
+   "3": "+3V3"
   },
   "dnp": false,
   "value": "B10k",
@@ -893,9 +1047,9 @@
   "unit": 1,
   "fp": "fxcore_pedal:Pot_Alpha_16mm_RightAngle_P5.00mm",
   "nets": {
-   "1": "+3V3",
+   "1": "GND",
    "2": "POT1",
-   "3": "GND"
+   "3": "+3V3"
   },
   "dnp": false,
   "value": "B10k",
@@ -922,9 +1076,9 @@
   "unit": 1,
   "fp": "fxcore_pedal:Pot_Alpha_16mm_RightAngle_P5.00mm",
   "nets": {
-   "1": "+3V3",
+   "1": "GND",
    "2": "POT2",
-   "3": "GND"
+   "3": "+3V3"
   },
   "dnp": false,
   "value": "B10k",
@@ -951,9 +1105,9 @@
   "unit": 1,
   "fp": "fxcore_pedal:Pot_Alpha_16mm_RightAngle_P5.00mm",
   "nets": {
-   "1": "+3V3",
+   "1": "GND",
    "2": "POT3",
-   "3": "GND"
+   "3": "+3V3"
   },
   "dnp": false,
   "value": "B10k",
@@ -980,9 +1134,9 @@
   "unit": 1,
   "fp": "fxcore_pedal:Pot_Alpha_16mm_RightAngle_P5.00mm",
   "nets": {
-   "1": "+3V3",
+   "1": "GND",
    "2": "POT4",
-   "3": "GND"
+   "3": "+3V3"
   },
   "dnp": false,
   "value": "B10k",
@@ -1009,9 +1163,9 @@
   "unit": 1,
   "fp": "fxcore_pedal:Pot_Alpha_16mm_RightAngle_P5.00mm",
   "nets": {
-   "1": "+3V3",
+   "1": "GND",
    "2": "POT5",
-   "3": "GND"
+   "3": "+3V3"
   },
   "dnp": false,
   "value": "B10k",
@@ -1107,7 +1261,7 @@
   "group": "Controls"
  },
  {
-  "ref": "R11",
+  "ref": "R21",
   "lib_id": "Device:R",
   "unit": 1,
   "fp": "Resistor_SMD:R_0603_1608Metric",
@@ -1149,7 +1303,7 @@
   "group": "Controls"
  },
  {
-  "ref": "R12",
+  "ref": "R22",
   "lib_id": "Device:R",
   "unit": 1,
   "fp": "Resistor_SMD:R_0603_1608Metric",
@@ -1177,6 +1331,90 @@
   "group": "Controls"
  },
  {
+  "ref": "R23",
+  "lib_id": "Device:R",
+  "unit": 1,
+  "fp": "Resistor_SMD:R_0603_1608Metric",
+  "nets": {
+   "1": "+3V3",
+   "2": "SW0"
+  },
+  "dnp": false,
+  "value": "47k",
+  "fields": {},
+  "group": "Controls"
+ },
+ {
+  "ref": "R24",
+  "lib_id": "Device:R",
+  "unit": 1,
+  "fp": "Resistor_SMD:R_0603_1608Metric",
+  "nets": {
+   "1": "+3V3",
+   "2": "SW1"
+  },
+  "dnp": false,
+  "value": "47k",
+  "fields": {},
+  "group": "Controls"
+ },
+ {
+  "ref": "R25",
+  "lib_id": "Device:R",
+  "unit": 1,
+  "fp": "Resistor_SMD:R_0603_1608Metric",
+  "nets": {
+   "1": "+3V3",
+   "2": "SW2"
+  },
+  "dnp": false,
+  "value": "47k",
+  "fields": {},
+  "group": "Controls"
+ },
+ {
+  "ref": "R26",
+  "lib_id": "Device:R",
+  "unit": 1,
+  "fp": "Resistor_SMD:R_0603_1608Metric",
+  "nets": {
+   "1": "+3V3",
+   "2": "SW3"
+  },
+  "dnp": false,
+  "value": "47k",
+  "fields": {},
+  "group": "Controls"
+ },
+ {
+  "ref": "R27",
+  "lib_id": "Device:R",
+  "unit": 1,
+  "fp": "Resistor_SMD:R_0603_1608Metric",
+  "nets": {
+   "1": "+3V3",
+   "2": "SW4"
+  },
+  "dnp": false,
+  "value": "47k",
+  "fields": {},
+  "group": "Controls"
+ },
+ {
+  "ref": "R28",
+  "lib_id": "Device:R",
+  "unit": 1,
+  "fp": "Resistor_SMD:R_0603_1608Metric",
+  "nets": {
+   "1": "+3V3",
+   "2": "TAP"
+  },
+  "dnp": false,
+  "value": "47k",
+  "fields": {},
+  "group": "Controls"
+ },
+ {
   "ref": "SW8",
   "lib_id": "Switch:SW_Coded",
   "unit": 1,
@@ -1194,7 +1432,7 @@
   "group": "Controls"
  },
  {
-  "ref": "R13",
+  "ref": "R29",
   "lib_id": "Device:R",
   "unit": 1,
   "fp": "Resistor_SMD:R_0603_1608Metric",
@@ -1208,7 +1446,7 @@
   "group": "Controls"
  },
  {
-  "ref": "R14",
+  "ref": "R30",
   "lib_id": "Device:R",
   "unit": 1,
   "fp": "Resistor_SMD:R_0603_1608Metric",
@@ -1222,7 +1460,7 @@
   "group": "Controls"
  },
  {
-  "ref": "R15",
+  "ref": "R31",
   "lib_id": "Device:R",
   "unit": 1,
   "fp": "Resistor_SMD:R_0603_1608Metric",
@@ -1236,7 +1474,7 @@
   "group": "Controls"
  },
  {
-  "ref": "R16",
+  "ref": "R32",
   "lib_id": "Device:R",
   "unit": 1,
   "fp": "Resistor_SMD:R_0603_1608Metric",
@@ -1250,7 +1488,7 @@
   "group": "Controls"
  },
  {
-  "ref": "R17",
+  "ref": "R33",
   "lib_id": "Device:R",
   "unit": 1,
   "fp": "Resistor_SMD:R_0603_1608Metric",
@@ -1278,7 +1516,7 @@
   "group": "Controls"
  },
  {
-  "ref": "R18",
+  "ref": "R34",
   "lib_id": "Device:R",
   "unit": 1,
   "fp": "Resistor_SMD:R_0603_1608Metric",
@@ -1306,7 +1544,7 @@
   "group": "Controls"
  },
  {
-  "ref": "R19",
+  "ref": "R35",
   "lib_id": "Device:R",
   "unit": 1,
   "fp": "Resistor_SMD:R_0603_1608Metric",
@@ -1360,7 +1598,7 @@
   "group": "USB"
  },
  {
-  "ref": "R20",
+  "ref": "R36",
   "lib_id": "Device:R",
   "unit": 1,
   "fp": "Resistor_SMD:R_0603_1608Metric",
@@ -1374,7 +1612,7 @@
   "group": "USB"
  },
  {
-  "ref": "R21",
+  "ref": "R37",
   "lib_id": "Device:R",
   "unit": 1,
   "fp": "Resistor_SMD:R_0603_1608Metric",
@@ -1452,7 +1690,7 @@
   "group": "USB"
  },
  {
-  "ref": "R22",
+  "ref": "R38",
   "lib_id": "Device:R",
   "unit": 1,
   "fp": "Resistor_SMD:R_0603_1608Metric",
@@ -1461,12 +1699,12 @@
    "2": "USB_RSTN"
   },
   "dnp": false,
-  "value": "10k",
+  "value": "47k",
   "fields": {},
   "group": "USB"
  },
  {
-  "ref": "R23",
+  "ref": "R39",
   "lib_id": "Device:R",
   "unit": 1,
   "fp": "Resistor_SMD:R_0603_1608Metric",
@@ -1480,7 +1718,7 @@
   "group": "USB"
  },
  {
-  "ref": "R24",
+  "ref": "R40",
   "lib_id": "Device:R",
   "unit": 1,
   "fp": "Resistor_SMD:R_0603_1608Metric",
@@ -1494,30 +1732,30 @@
   "group": "USB"
  },
  {
-  "ref": "R25",
-  "lib_id": "Device:R",
-  "unit": 1,
-  "fp": "Resistor_SMD:R_0603_1608Metric",
-  "nets": {
-   "1": "GP1",
-   "2": "USB_LED"
-  },
-  "dnp": false,
-  "value": "1k",
-  "fields": {},
-  "group": "USB"
- },
- {
   "ref": "D4",
   "lib_id": "Device:LED",
   "unit": 1,
   "fp": "LED_SMD:LED_0603_1608Metric",
   "nets": {
-   "2": "USB_LED",
-   "1": "GND"
+   "2": "+3V3",
+   "1": "USB_LED"
   },
   "dnp": false,
   "value": "USB activity",
+  "fields": {},
+  "group": "USB"
+ },
+ {
+  "ref": "R41",
+  "lib_id": "Device:R",
+  "unit": 1,
+  "fp": "Resistor_SMD:R_0603_1608Metric",
+  "nets": {
+   "1": "USB_LED",
+   "2": "GP1"
+  },
+  "dnp": false,
+  "value": "1k",
   "fields": {},
   "group": "USB"
  },
@@ -1578,7 +1816,7 @@
   "group": "Codec"
  },
  {
-  "ref": "R26",
+  "ref": "R42",
   "lib_id": "Device:R",
   "unit": 1,
   "fp": "Resistor_SMD:R_0603_1608Metric",
@@ -1592,7 +1830,7 @@
   "group": "Codec"
  },
  {
-  "ref": "R27",
+  "ref": "R43",
   "lib_id": "Device:R",
   "unit": 1,
   "fp": "Resistor_SMD:R_0603_1608Metric",
@@ -1644,7 +1882,7 @@
    "2": "GND"
   },
   "dnp": false,
-  "value": "10uF",
+  "value": "10uF 16V",
   "fields": {},
   "group": "Codec"
  },
@@ -1672,7 +1910,7 @@
    "2": "GND"
   },
   "dnp": false,
-  "value": "10uF",
+  "value": "10uF 16V",
   "fields": {},
   "group": "Codec"
  },
@@ -1700,7 +1938,7 @@
    "2": "GND"
   },
   "dnp": false,
-  "value": "10uF",
+  "value": "10uF 16V",
   "fields": {},
   "group": "Codec"
  },
@@ -1714,7 +1952,7 @@
    "2": "GND"
   },
   "dnp": false,
-  "value": "10uF",
+  "value": "10uF 16V",
   "fields": {},
   "group": "Codec"
  },
@@ -1730,10 +1968,10 @@
   "dnp": false,
   "value": "INPUT",
   "fields": {},
-  "group": "Analog"
+  "group": "AnalogIn"
  },
  {
-  "ref": "R28",
+  "ref": "R44",
   "lib_id": "Device:R",
   "unit": 1,
   "fp": "Resistor_SMD:R_0603_1608Metric",
@@ -1744,7 +1982,7 @@
   "dnp": false,
   "value": "1M",
   "fields": {},
-  "group": "Analog"
+  "group": "AnalogIn"
  },
  {
   "ref": "C37",
@@ -1756,12 +1994,12 @@
    "2": "IN_AC"
   },
   "dnp": false,
-  "value": "100nF C0G/film",
+  "value": "100nF 50V C0G",
   "fields": {},
-  "group": "Analog"
+  "group": "AnalogIn"
  },
  {
-  "ref": "R29",
+  "ref": "R45",
   "lib_id": "Device:R",
   "unit": 1,
   "fp": "Resistor_SMD:R_0603_1608Metric",
@@ -1772,10 +2010,10 @@
   "dnp": false,
   "value": "1M",
   "fields": {},
-  "group": "Analog"
+  "group": "AnalogIn"
  },
  {
-  "ref": "R30",
+  "ref": "R46",
   "lib_id": "Device:R",
   "unit": 1,
   "fp": "Resistor_SMD:R_0603_1608Metric",
@@ -1786,7 +2024,7 @@
   "dnp": false,
   "value": "10k",
   "fields": {},
-  "group": "Analog"
+  "group": "AnalogIn"
  },
  {
   "ref": "C38",
@@ -1798,9 +2036,9 @@
    "2": "GND"
   },
   "dnp": false,
-  "value": "220pF C0G",
+  "value": "220pF 50V C0G",
   "fields": {},
-  "group": "Analog"
+  "group": "AnalogIn"
  },
  {
   "ref": "U3",
@@ -1818,7 +2056,7 @@
    "MPN": "OPA1679IDR",
    "LCSC": "C2878631"
   },
-  "group": "Analog"
+  "group": "AnalogIn"
  },
  {
   "ref": "C39",
@@ -1830,9 +2068,9 @@
    "2": "ADC_INL"
   },
   "dnp": false,
-  "value": "10uF",
+  "value": "10uF 16V",
   "fields": {},
-  "group": "Analog"
+  "group": "AnalogIn"
  },
  {
   "ref": "C40",
@@ -1844,12 +2082,12 @@
    "2": "DAC_L"
   },
   "dnp": false,
-  "value": "10uF",
+  "value": "10uF 16V",
   "fields": {},
   "group": "Analog"
  },
  {
-  "ref": "R31",
+  "ref": "R47",
   "lib_id": "Device:R",
   "unit": 1,
   "fp": "Resistor_SMD:R_0603_1608Metric",
@@ -1863,13 +2101,13 @@
   "group": "Analog"
  },
  {
-  "ref": "R32",
+  "ref": "R48",
   "lib_id": "Device:R",
   "unit": 1,
   "fp": "Resistor_SMD:R_0603_1608Metric",
   "nets": {
    "1": "OUTL_IN",
-   "2": "VREF"
+   "2": "VREF_BUF"
   },
   "dnp": false,
   "value": "8.2k",
@@ -1895,7 +2133,7 @@
   "group": "Analog"
  },
  {
-  "ref": "R33",
+  "ref": "R49",
   "lib_id": "Device:R",
   "unit": 1,
   "fp": "Resistor_SMD:R_0603_1608Metric",
@@ -1918,12 +2156,12 @@
    "2": "OUTL_DC"
   },
   "dnp": false,
-  "value": "1uF film",
+  "value": "1uF 50V X7R",
   "fields": {},
   "group": "Analog"
  },
  {
-  "ref": "R34",
+  "ref": "R50",
   "lib_id": "Device:R",
   "unit": 1,
   "fp": "Resistor_SMD:R_0603_1608Metric",
@@ -1937,7 +2175,7 @@
   "group": "Analog"
  },
  {
-  "ref": "R35",
+  "ref": "R51",
   "lib_id": "Device:R",
   "unit": 1,
   "fp": "Resistor_SMD:R_0603_1608Metric",
@@ -1957,8 +2195,23 @@
   "fp": "Package_TO_SOT_SMD:SOT-23",
   "nets": {
    "1": "MUTE",
-   "2": "GND",
+   "2": "MUTEL_S",
    "3": "FX_OUTL"
+  },
+  "dnp": false,
+  "value": "2N7002",
+  "fields": {},
+  "group": "Analog"
+ },
+ {
+  "ref": "Q4",
+  "lib_id": "Transistor_FET:2N7002",
+  "unit": 1,
+  "fp": "Package_TO_SOT_SMD:SOT-23",
+  "nets": {
+   "1": "MUTE",
+   "2": "MUTEL_S",
+   "3": "GND"
   },
   "dnp": false,
   "value": "2N7002",
@@ -1975,12 +2228,12 @@
    "2": "DAC_R"
   },
   "dnp": false,
-  "value": "10uF",
+  "value": "10uF 16V",
   "fields": {},
   "group": "Analog"
  },
  {
-  "ref": "R36",
+  "ref": "R52",
   "lib_id": "Device:R",
   "unit": 1,
   "fp": "Resistor_SMD:R_0603_1608Metric",
@@ -1994,13 +2247,13 @@
   "group": "Analog"
  },
  {
-  "ref": "R37",
+  "ref": "R53",
   "lib_id": "Device:R",
   "unit": 1,
   "fp": "Resistor_SMD:R_0603_1608Metric",
   "nets": {
    "1": "OUTR_IN",
-   "2": "VREF"
+   "2": "VREF_BUF"
   },
   "dnp": false,
   "value": "8.2k",
@@ -2026,7 +2279,7 @@
   "group": "Analog"
  },
  {
-  "ref": "R38",
+  "ref": "R54",
   "lib_id": "Device:R",
   "unit": 1,
   "fp": "Resistor_SMD:R_0603_1608Metric",
@@ -2049,12 +2302,12 @@
    "2": "OUTR_DC"
   },
   "dnp": false,
-  "value": "1uF film",
+  "value": "1uF 50V X7R",
   "fields": {},
   "group": "Analog"
  },
  {
-  "ref": "R39",
+  "ref": "R55",
   "lib_id": "Device:R",
   "unit": 1,
   "fp": "Resistor_SMD:R_0603_1608Metric",
@@ -2068,7 +2321,7 @@
   "group": "Analog"
  },
  {
-  "ref": "R40",
+  "ref": "R56",
   "lib_id": "Device:R",
   "unit": 1,
   "fp": "Resistor_SMD:R_0603_1608Metric",
@@ -2082,14 +2335,29 @@
   "group": "Analog"
  },
  {
-  "ref": "Q4",
+  "ref": "Q5",
   "lib_id": "Transistor_FET:2N7002",
   "unit": 1,
   "fp": "Package_TO_SOT_SMD:SOT-23",
   "nets": {
    "1": "MUTE",
-   "2": "GND",
+   "2": "MUTER_S",
    "3": "FX_OUTR"
+  },
+  "dnp": false,
+  "value": "2N7002",
+  "fields": {},
+  "group": "Analog"
+ },
+ {
+  "ref": "Q6",
+  "lib_id": "Transistor_FET:2N7002",
+  "unit": 1,
+  "fp": "Package_TO_SOT_SMD:SOT-23",
+  "nets": {
+   "1": "MUTE",
+   "2": "MUTER_S",
+   "3": "GND"
   },
   "dnp": false,
   "value": "2N7002",
@@ -2103,8 +2371,8 @@
   "fp": "Package_SO:SOIC-14_3.9x8.7mm_P1.27mm",
   "nets": {
    "12": "VREF",
-   "13": "U3D_OUT",
-   "14": "U3D_OUT"
+   "13": "VREF_BUF",
+   "14": "VREF_BUF"
   },
   "dnp": false,
   "value": "OPA1679",
@@ -2160,7 +2428,7 @@
   "group": "Analog"
  },
  {
-  "ref": "R41",
+  "ref": "R57",
   "lib_id": "Device:R",
   "unit": 1,
   "fp": "Resistor_SMD:R_0603_1608Metric",
@@ -2223,7 +2491,7 @@
   "group": "Analog"
  },
  {
-  "ref": "R42",
+  "ref": "R58",
   "lib_id": "Device:R",
   "unit": 1,
   "fp": "Resistor_SMD:R_0603_1608Metric",

@@ -80,6 +80,7 @@ g = "Power"
 part(g, "J", "Connector:Barrel_Jack", "9V DC (center = GND)", W2, {"1": GND, "2": "+9V_IN"})
 part(g, "Q", "Device:Q_PMOS_GSD", "AO3401A", SOT23, {"1": "PFET_G", "2": "+9V_P", "3": "+9V_IN"})
 R(g, "100k", "PFET_G", GND)
+part(g, "D", "Device:D_Zener", "BZT52C10 (10V)", "Diode_SMD:D_SOD-123", {"1": "+9V_P", "2": "PFET_G"}, ref="D6")
 part(g, "FB", "Device:FerriteBead", "600R@100MHz", FB, {"1": "+9V_P", "2": V9})
 CP(g, "100uF 25V", V9, GND, fp=CPEL6)
 C(g, "100nF", V9, GND)
@@ -96,7 +97,7 @@ C(g, "10nF", "BP33", GND); C(g, "2.2uF", V33A, GND, fp=C0805)
 R(g, "22R 1W", V9, "+9V_D", fp=R2512)
 part(g, "U", "Regulator_Linear:AMS1117-3.3", "AMS1117-3.3", "Package_TO_SOT_SMD:SOT-223-3_TabPin2", ref="U6", nets=
      {"1": GND, "2": V33, "3": "+9V_D"})
-C(g, "10uF", "+9V_D", GND, fp=C0805); CP(g, "22uF tantalum", V33, GND, fp=TANT)
+C(g, "10uF", "+9V_D", GND, fp=C0805); CP(g, "22uF 10V tantalum", V33, GND, fp=TANT)
 FLAG(g, GND); FLAG(g, "+9V_IN"); FLAG(g, V9); FLAG(g, "+9V_D")
 
 # ================================================================ FXCORE
@@ -135,6 +136,9 @@ for i in range(7):
     SJ(g, f"I2CA{i}", f"I2CA{i}", GND, bridged=i not in (4, 5))
 # enable
 SJ(g, "ENABLE (open=on)", "ENABLE", GND)
+# 47k pull-ups: these inputs are read high when open; don't depend on internal pull-ups
+for n in ["ENABLE", "PLLR0", "PLLR1"] + [f"I2CA{i}" for i in range(7)]:
+    R(g, "47k", V33, n)
 # I2C pull-ups + header
 R(g, "1.5k", V33, "SDA"); R(g, "1.5k", V33, "SCL")
 part(g, "J", "Connector_Generic:Conn_01x04", "I2C (DNP)", "Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical",
@@ -143,13 +147,15 @@ part(g, "J", "Connector_Generic:Conn_01x04", "I2C (DNP)", "Connector_PinHeader_2
 # ================================================================ CONTROLS
 g = "Controls"
 for i in range(6):
-    part(g, "RV", "Device:R_Potentiometer", "B10k", POT, {"1": V33, "2": f"POT{i}", "3": GND})
+    part(g, "RV", "Device:R_Potentiometer", "B10k", POT, {"1": GND, "2": f"POT{i}", "3": V33})
     C(g, "100nF", f"POT{i}", GND)
 for i in range(4):
     part(g, "SW", "Switch:SW_SPDT", f"SW{i} toggle", "fxcore_pedal:MiniToggle_SPDT_P4.70mm", {"1": GND, "2": f"SW{i}", "3": None})
 for nm in ("SW4", "TAP"):
     part(g, "SW", "Switch:SW_Push", f"{nm} footswitch", W2, {"1": f"FS_{nm}", "2": GND})
     R(g, "1k", f"FS_{nm}", nm); C(g, "100nF", nm, GND)
+for n in ("SW0", "SW1", "SW2", "SW3", "SW4", "TAP"):
+    R(g, "47k", V33, n)
 part(g, "SW", "Switch:SW_Coded", "PROGRAM hex (real code)", W5,
      {"1": V33, "2": "PGM0", "3": "PGM1", "4": "PGM2", "5": "PGM3"})
 for i in range(4): R(g, "10k", f"PGM{i}", GND)
@@ -169,9 +175,9 @@ part(g, "U", "Interface_USB:MCP2221AxSL", "MCP2221A-I/SL", "Package_SO:SOIC-14_3
      {"1": V33, "11": V33, "14": GND, "13": "USB_DP", "12": "USB_DM", "4": "USB_RSTN",
       "9": "SDA", "10": "SCL", "2": "GP0", "3": "GP1", "7": None, "8": None, "5": "URX", "6": None})
 C(g, "100nF", V33, GND)
-R(g, "10k", "VBUS", "USB_RSTN"); R(g, "100k", "USB_RSTN", GND)
+R(g, "47k", "VBUS", "USB_RSTN"); R(g, "100k", "USB_RSTN", GND)
 R(g, "10k", V33, "URX")
-R(g, "1k", "GP1", "USB_LED"); LED(g, "USB activity", "USB_LED", GND, fp=LED0603)
+LED(g, "USB activity", V33, "USB_LED", fp=LED0603); R(g, "1k", "USB_LED", "GP1")
 FLAG(g, "VBUS")
 
 # ================================================================ CODEC
@@ -185,35 +191,38 @@ part(g, "U", "fxcore_pedal:PCM3060", "PCM3060PW", "Package_SO:TSSOP-28_4.4x9.7mm
 R(g, "33R", "MCLK_SRC", "MCLK")
 R(g, "220k 5%", V33A, "MODE")
 part(g, "JP", "Jumper:SolderJumper_3_Bridged12", "FMT (1-2 = I2S)", SJ3, {"1": GND, "2": "FMT", "3": V33A})
-C(g, "100nF", V5A, GND); CP(g, "10uF", V5A, GND)
-C(g, "100nF", V33A, GND); CP(g, "10uF", V33A, GND)
-C(g, "100nF", "VCOM", GND); CP(g, "10uF", "VCOM", GND)
-CP(g, "10uF", "ADC_INR", GND)   # VINR AC-grounded; pin sits at VCOM (+)
+C(g, "100nF", V5A, GND); CP(g, "10uF 16V", V5A, GND)
+C(g, "100nF", V33A, GND); CP(g, "10uF 16V", V33A, GND)
+C(g, "100nF", "VCOM", GND); CP(g, "10uF 16V", "VCOM", GND)
+CP(g, "10uF 16V", "ADC_INR", GND)   # VINR AC-grounded; pin sits at VCOM (+)
 
 # ================================================================ ANALOG
 g = "Analog"
 OPA = "Amplifier_Operational:OPA1679"
 OPA_FP = "Package_SO:SOIC-14_3.9x8.7mm_P1.27mm"
+g = "AnalogIn"   # input stage sits by the input jack
 # input
 part(g, "J", "Connector_Audio:AudioJack2", "INPUT", "fxcore_pedal:JackWire_TS", {"T": "IN_TIP", "S": GND})
 R(g, "1M", "IN_TIP", GND)
-C(g, "100nF C0G/film", "IN_TIP", "IN_AC", fp=C1206)
-R(g, "1M", "IN_AC", VREF); R(g, "10k", "IN_AC", "BUF_IN"); C(g, "220pF C0G", "BUF_IN", GND)
+C(g, "100nF 50V C0G", "IN_TIP", "IN_AC", fp=C1206)
+R(g, "1M", "IN_AC", VREF); R(g, "10k", "IN_AC", "BUF_IN"); C(g, "220pF 50V C0G", "BUF_IN", GND)
 part(g, "U", OPA, "OPA1679", OPA_FP, {"3": "BUF_IN", "2": "BUF_OUT", "1": "BUF_OUT"}, unit=1, ref="U3")
-CP(g, "10uF", "BUF_OUT", "ADC_INL")
+CP(g, "10uF 16V", "BUF_OUT", "ADC_INL")
+g = "Analog"
 # outputs
 for side, unit, pins_ in (("L", 2, ("5", "6", "7")), ("R", 3, ("10", "9", "8"))):
-    CP(g, "10uF", f"OUT{side}_C", f"DAC_{side}")
-    R(g, "2.7k", f"OUT{side}_C", f"OUT{side}_IN"); R(g, "8.2k", f"OUT{side}_IN", VREF)
+    CP(g, "10uF 16V", f"OUT{side}_C", f"DAC_{side}")
+    R(g, "2.7k", f"OUT{side}_C", f"OUT{side}_IN"); R(g, "8.2k", f"OUT{side}_IN", "VREF_BUF")
     part(g, "U", OPA, "OPA1679", OPA_FP,
          {pins_[0]: f"OUT{side}_IN", pins_[1]: f"OUT{side}_BUF", pins_[2]: f"OUT{side}_BUF"}, unit=unit, ref="U3")
     R(g, "220R", f"OUT{side}_BUF", f"OUT{side}_R")
-    C(g, "1uF film", f"OUT{side}_R", f"OUT{side}_DC", fp=C1206)
+    C(g, "1uF 50V X7R", f"OUT{side}_R", f"OUT{side}_DC", fp=C1206)
     R(g, "1k", f"OUT{side}_DC", f"FX_OUT{side}")
     R(g, "100k", f"FX_OUT{side}", GND)
-    NFET(g, "2N7002", "MUTE", GND, f"FX_OUT{side}")
+    NFET(g, "2N7002", "MUTE", f"MUTE{side}_S", f"FX_OUT{side}")
+    NFET(g, "2N7002", "MUTE", f"MUTE{side}_S", GND)
 # unused amp: follower on VREF
-part(g, "U", OPA, "OPA1679", OPA_FP, {"12": VREF, "13": "U3D_OUT", "14": "U3D_OUT"}, unit=4, ref="U3")
+part(g, "U", OPA, "OPA1679", OPA_FP, {"12": VREF, "13": "VREF_BUF", "14": "VREF_BUF"}, unit=4, ref="U3")
 part(g, "U", OPA, "OPA1679", OPA_FP, {"4": V9, "11": GND}, unit=5, ref="U3")
 C(g, "100nF", V9, GND)
 # mute timer
@@ -254,8 +263,10 @@ def layout_group(parts, width):
     return pos, y + row_h
 
 PAGE_W, PAGE_H = 1189, 841
-COLS = [("Power", 395), ("FXCore", 395), ("USB", 395), ("Controls", 395), ("Codec", 395), ("Analog", 395)]
+COLS = [("Power", 395), ("FXCore", 395), ("USB", 395), ("Controls", 395), ("Codec", 395), ("AnalogIn", 395), ("Analog", 395)]
 placed = []
+missing_groups = set(groups) - {n for n, _ in COLS}
+if missing_groups: raise SystemExit(f'groups not laid out: {missing_groups}')
 col_x = [15, 425]; col_y = [25, 25]
 texts = []
 for name, width in COLS:

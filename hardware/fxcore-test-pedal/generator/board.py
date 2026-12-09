@@ -31,6 +31,7 @@ for n in find(first(net, "nets"), "net"):
 
 board = pcbnew.NewBoard(BASE + ".kicad_pcb")
 board.SetCopperLayerCount(4)
+board.SetLayerType(pcbnew.In1_Cu, pcbnew.LT_POWER)      # GND plane layer: the autorouter must not route on it
 ds = board.GetDesignSettings()
 ds.SetBoardThickness(mm(1.6))
 
@@ -47,8 +48,10 @@ x0, y0, x1, y1 = M.BOARD
 def seg(a, b):
     s = pcbnew.PCB_SHAPE(board); s.SetShape(pcbnew.SHAPE_T_SEGMENT)
     s.SetStart(P(*a)); s.SetEnd(P(*b)); s.SetLayer(pcbnew.Edge_Cuts); s.SetWidth(mm(0.1)); board.Add(s)
-for a, b in [((x0, y0), (x1, y0)), ((x1, y0), (x1, y1)), ((x1, y1), (x0, y1)), ((x0, y1), (x0, y0))]:
-    seg(a, b)
+N = M.CORNER_NOTCH
+OUTLINE = [(x0 + N, y0), (x1 - N, y0), (x1 - N, y0 + N), (x1, y0 + N), (x1, y1), (x0, y1), (x0, y0 + N), (x0 + N, y0 + N)]
+for i in range(len(OUTLINE)):
+    seg(OUTLINE[i], OUTLINE[(i + 1) % len(OUTLINE)])
 rx, ry, _, _ = M.FACE["PROGRAM"]
 c = pcbnew.PCB_SHAPE(board); c.SetShape(pcbnew.SHAPE_T_CIRCLE)
 c.SetCenter(P(rx, ry)); c.SetEnd(P(rx + M.ROTARY_CUTOUT_D / 2, ry)); c.SetLayer(pcbnew.Edge_Cuts); c.SetWidth(mm(0.1))
@@ -74,7 +77,10 @@ def add(ref, x, y, rot=0.0):
         n = pad_net.get((ref, pad.GetNumber()))
         if n and not n.startswith("unconnected-"):
             pad.SetNet(getnet(n))
-    if p.get("dnp"): f.SetBoardOnly(False)
+    if p.get("dnp"):
+        f.SetAttributes(f.GetAttributes() | pcbnew.FP_EXCLUDE_FROM_POS_FILES | pcbnew.FP_EXCLUDE_FROM_BOM)
+    for t in (f.Reference(),):
+        t.SetTextSize(pcbnew.VECTOR2I(mm(0.8), mm(0.8))); t.SetTextThickness(mm(0.12))
     board.Add(f)
     placed[ref] = f
     return f
@@ -95,9 +101,9 @@ add(J["INPUT"], fx("INPUT"), 9.5)
 add(J["OUT L"], fx("OUT L"), 9.5)
 add(J["OUT R"], fx("OUT R"), 9.5)
 add(J["BYPASS 3PDT"], 153 - 10.16, 89.6, 90)              # 1x09 header laid along the bottom edge
-add(J["SW4 footswitch"], 101.5, 89.6)          # clear of the SW3 toggle
+add(J["SW4 footswitch"], 100 - 2.3, 89.6)
 add(J["TAP footswitch"], 35 - 2.3, 89.6)
-add(J["PROGRAM hex (real code)"], 176, 36)
+add(J["PROGRAM hex (real code)"], 176, 52)
 add(J["I2C (DNP)"], 176, 75)
 # USB4105 footprint: mouth faces +y, its "PCB Edge" line is at y = +3.675. Turn it to face the
 # jack wall and put that line on the board edge.
@@ -114,6 +120,7 @@ for name, (x, y, d, ref) in M.FACE.items():                # panel bodies on the
     if name.startswith("POT"): occupied.append((x - 9, y - 9, x + 9, y + 9))
 r = M.ROTARY_CUTOUT_D / 2 + 1
 occupied.append((rx - r, ry - r, rx + r, ry + r))
+occupied += [(x0, y0, x0 + N, y0 + N), (x1 - N, y0, x1, y0 + N)]   # corner notches
 
 def free(b):
     if b[0] < x0 + 1 or b[1] < y0 + 1 or b[2] > x1 - 1 or b[3] > y1 - 1: return False
@@ -124,7 +131,8 @@ REGIONS = {   # face-coordinate rectangles, tried in order, then the whole board
     "FXCore":   [(106, 31, 136, 92), (164, 50, 181, 92)],
     "Power":    [(108, 5, 150, 31)],                        # by the DC jack
     "USB":      [(68, 5, 108, 31)],                         # by the USB-C connector
-    "Analog":   [(7, 5, 68, 31), (38, 31, 57, 80), (150, 5, 181, 31)],
+    "AnalogIn": [(146, 5, 172, 31), (164, 5, 181, 48)],          # by the input jack: short high-impedance input
+    "Analog":   [(17, 5, 68, 31), (38, 31, 57, 76), (7, 15, 17, 60)],
     "Controls": [(106, 62, 136, 92), (38, 31, 57, 80), (7, 70, 22, 92), (164, 50, 181, 92)],
 }
 def place_in(ref, regions, step=0.5):
@@ -148,7 +156,7 @@ def place_in(ref, regions, step=0.5):
     return False
 
 rest = [r for r in byref if r not in placed]
-order = ["Codec", "FXCore", "Power", "USB", "Analog", "Controls"]
+order = ["Codec", "FXCore", "AnalogIn", "Power", "USB", "Analog", "Controls"]
 def size_key(r):
     f = load_fp(byref[r]["fp"]); b = f.GetBoundingBox(False, False)
     return -(b.GetWidth() * b.GetHeight())
@@ -166,7 +174,7 @@ def zone(layer, netname, pri=0):
     z.SetLocalClearance(mm(0.3)); z.SetMinThickness(mm(0.25))
     z.SetPadConnection(pcbnew.ZONE_CONNECTION_THERMAL)
     ol = z.Outline(); ol.NewOutline()
-    for (x, y) in [(x0 + 0.5, y0 + 0.5), (x1 - 0.5, y0 + 0.5), (x1 - 0.5, y1 - 0.5), (x0 + 0.5, y1 - 0.5)]:
+    for (x, y) in OUTLINE:
         ol.Append(mm(OX + x), mm(OY + y))
     board.Add(z)
     return z

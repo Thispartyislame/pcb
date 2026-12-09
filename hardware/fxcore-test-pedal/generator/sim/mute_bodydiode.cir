@@ -1,0 +1,34 @@
+* Output mute with real MOSFET body diodes: single 2N7002 vs back-to-back pair (after unmute)
+.include opamp.lib
+.model N7002 NMOS(level=1 vto=2.1 kp=0.3 is=1e-14 cbd=20p cbs=20p)
+VCC vcc 0 9
+Rr1 vcc vref 10k
+Rr2 vref 0 10k
+Cr vref 0 47u
+* same stage twice: A = single FET (as before), B = back-to-back pair
+Vd sig 0 SIN(2.5 2 1k) DC 2.5
+.subckt STAGE sig jack vref vcc gate
+Cd sig a 10u
+Rs a oin 2.7k
+Rb oin vref 8.2k
+X1 oin obuf obuf vcc 0 OPAMP
+Ro obuf o1 220
+Cout o1 o2 1u
+Rser o2 jack 1k
+Rpdj jack 0 100k
+Ramp jack 0 1Meg
+.ends
+Vg gate 0 0
+XA sig jackA vref vcc gate STAGE
+MA jackA gate 0 0 N7002
+XB sig jackB vref vcc gate STAGE
+MB1 jackB gate sB sB N7002
+MB2 0 gate sB sB N7002
+.control
+tran 10u 1.2 0 10u
+meas tran a_max max v(jackA) from=1 to=1.2
+meas tran a_min min v(jackA) from=1 to=1.2
+meas tran b_max max v(jackB) from=1 to=1.2
+meas tran b_min min v(jackB) from=1 to=1.2
+.endc
+.end
