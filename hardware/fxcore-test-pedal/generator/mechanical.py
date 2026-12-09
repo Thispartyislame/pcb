@@ -3,7 +3,7 @@
 Face coordinates, mm: top face viewed from above, x from the left edge, y from the jack-wall edge.
 Wall coordinates, mm: jack wall viewed from OUTSIDE, x from its left edge, z down from the top-face edge.
 """
-FACE_W, FACE_H, WALL_H = 188.0, 120.0, 37.0
+FACE_W, FACE_H, WALL_H = 188.0, 119.0, 37.5   # measured on the actual enclosure (outside)
 
 # Depths below the outside of the top face (z). Assumed, to verify on the first build:
 PCB_TOP_Z = 12.0        # board top surface, set by the 16 mm pot body + nut + lid thickness

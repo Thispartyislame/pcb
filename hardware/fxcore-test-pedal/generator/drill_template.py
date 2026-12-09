@@ -51,7 +51,7 @@ c.drawString(P(10), ph - P(15),
 c.setLineWidth(0.6)
 c.roundRect(ox, face_top - P(H), P(W), P(H), P(5))
 c.setFont("Helvetica-Bold", 8)
-c.drawString(ox, face_top + P(2), "TOP FACE (viewed from above)  188 x 120 mm  -  jack wall is this edge")
+c.drawString(ox, face_top + P(2), f"TOP FACE (viewed from above)  {W:g} x {H:g} mm  -  jack wall is this edge")
 for lab, x, y, d in FACE:
     hole(ox, face_top, lab, x, y, d)
 
@@ -60,7 +60,7 @@ c.setLineWidth(0.6)
 c.rect(ox, wall_top - P(WALL_H), P(W), P(WALL_H))
 c.setFont("Helvetica-Bold", 8)
 c.drawString(ox, wall_top + P(2),
-             "JACK WALL (viewed from outside)  188 x 37 mm  -  this edge meets the top face")
+             f"JACK WALL (viewed from outside)  {W:g} x {WALL_H:g} mm  -  this edge meets the top face")
 for lab, x, z, d in JACKS:
     if d is None:
         cx, cy = ox + P(x), wall_top - P(z)
