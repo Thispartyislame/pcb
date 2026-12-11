@@ -13,25 +13,39 @@ The full design spec, review findings, simulation results and sourcing live in t
 | --- | --- |
 | 1. Schematic | Done. 119 nets; KiCad's netlist matches the intended connections exactly (`generator/check.py`). |
 | 2. Parts | Done. LCSC numbers on every IC/connector, custom footprints for toggles, pots, jack pads. BOMs in `docs/`. |
-| 3. Layout | **Placement done, routing not started.** 4-layer board, GND plane on In1, panel parts at the drill-template coordinates. DRC clean apart from unrouted nets, cosmetic silkscreen, and 4 hole clearances inside GCT's own USB4105 footprint (0.19 mm vs a 0.25 mm rule). |
-| 4. Checks | To do: KiCad 8+ ERC/DRC, 3D view against the enclosure. |
-| 5. Export | To do: Gerbers, drill, JLC BOM + CPL. FXCore is placed by JLC as a consigned part. |
+| 3. Layout | **Routed (Dec 10).** 4-layer, GND plane on In1. KiCad 7 DRC: 0 errors, 0 warnings, 0 unconnected (`docs/DRC_report.rpt`); every pad's net matches the schematic netlist (483 pads). |
+| 4. Checks | To do on your PC: DRC once in KiCad 10 (newer checks), 3D view against the enclosure. |
+| 5. Export | Done: `docs/FXCore_Test_Pedal_JLC_gerbers.zip` (Gerbers + separate PTH/NPTH drill), `docs/fxcore_test_pedal_JLC_BOM.csv`, `docs/fxcore_test_pedal_JLC_CPL.csv`. FXCore is placed by JLC as a consigned part. |
 
-## Next: route the board (step 3)
+## How the board was routed (Dec 10)
 
-1. Export the routing file (already in the repo as `fxcore_test_pedal.dsn`; regenerate after any placement change):
-   `python3 generator/route.py fxcore_test_pedal fxcore_test_pedal.dsn`
-   Signals 0.2 mm, power nets (+9V, +5VA, +3V3, +3V3A, VBUS, VREF) 0.5 mm, 0.6/0.3 mm vias. GND goes to the In1 plane.
-2. Route with Freerouting: KiCad's Freerouting plugin, or
-   `java -jar freerouting.jar -de fxcore_test_pedal.dsn -do fxcore_test_pedal.ses -mp 40`
-   (Freerouting is a downloaded program: run it yourself or approve it when Claude Code asks.)
-3. KiCad PCB Editor: File > Import > Specctra Session (`.ses`), then Edit > Fill All Zones.
-4. Hand-fix what matters for audio and clocks, then run DRC (Inspect > Design Rules Checker):
-   - Keep MCLK (FXCore pin 47 → R → PCM3060 SCKI1/2), BCK and LRCK short and over unbroken GND.
-   - Keep the analog nets (IN_TIP, IN_AC, BUF_*, ADC_INL, DAC_L/R, OUTL_*/OUTR_*, VCOM) away from MCLK/BCK and the USB pair.
-   - USB_DP/USB_DM as a short pair.
-   - Decoupling caps within a few mm of their pins (they are placed near, check after routing).
-   - Consider a B.Cu GND pour after routing.
+Freerouting alone left the FXCore and codec power pins and ~20 signals open: it routes power at
+0.5 mm, which can't reach 0.5/0.65 mm pitch pins, and it doesn't drop vias to the GND plane. The
+pipeline that got to zero, all in `generator/`:
+
+1. `prepare_route.py`: clears routing, fans out every power/GND pin of U1, U2 and J3 with a short
+   stub and via (on the side away from neighbouring power pins), stitches every other SMD GND pad
+   to In1 with a via. Added copper is locked.
+2. `route.py` -> Freerouting (`-mp 100`, ~12 min) -> `import_ses.py ... --keep` (Freerouting leaves
+   the locked copper out of its session, so add to it rather than replace).
+3. `finish_route.py`: grid A* maze router (0.05 mm grid, F/In2/B, 0.21 mm clearance) joins whatever
+   Freerouting left open, ripping up and re-routing other nets where needed.
+4. `clean_dangling.py` (deletes only what KiCad's DRC calls dangling), `finish_board.py` (silk:
+   SMD refs to F.Fab except solder jumpers; other refs moved to clear spots; pot/toggle body circles
+   on F.Fab), unlock everything, fill zones, `drc.py`.
+
+Rule changes, and why:
+- `fxcore_test_pedal.kicad_dru`: J3 hole clearance 0.15 mm. GCT's own USB4105 footprint puts its
+  plastic locating holes 0.19 mm from the shell pads; that's how the part is made.
+- `lib_footprint_issues`/`lib_footprint_mismatch` set to ignore: they compare the board with whatever
+  library version is installed on the PC running DRC, not with the board itself.
+- A +3V3 plane on In2 inside the FXCore was tried and dropped (Freerouting routes other nets through
+  a plane on a signal layer and splits it).
+
+Worth a look in KiCad before ordering (not DRC errors, just quality):
+- The maze-routed tracks are staircased in places (many short segments). Electrically fine.
+- MCLK/BCK/LRCK and the analog nets were not hand-tuned; route lengths are short but check that the
+  analog nets don't run alongside MCLK for long.
 
 ## Review round (Dec 9): fixed
 

@@ -12,7 +12,7 @@ def note(s, y):
 fps = {
  "MiniToggle_SPDT_P4.70mm": (
    txt("reference", "REF**", -6.5, "F.SilkS") + txt("value", "MiniToggle_SPDT", 6.5, "F.Fab")
-   + circle(3.175, "F.SilkS") + circle(6.7, "F.CrtYd", 0.05)
+   + circle(3.175, "F.Fab", 0.1) + circle(6.7, "F.CrtYd", 0.05)
    + "".join(pad(n, x, 0, 3.2, 2.2, "rect" if n == "1" else "circle") for n, x in (("1", -4.7), ("2", 0), ("3", 4.7)))
    + note("E-Switch/Taiway 100-series PCB pins, 4.70 mm pitch, centered on shaft", 8.5)),
  "JackWire_TS": (
@@ -21,7 +21,7 @@ fps = {
    + note("wire pads: T = tip, S = sleeve", 6)),
  "Pot_Alpha_16mm_RightAngle_P5.00mm": (
    txt("reference", "REF**", -9.5, "F.SilkS") + txt("value", "Alpha_16mm_RA", 12, "F.Fab")
-   + circle(8.0, "F.SilkS") + circle(3.5, "F.Fab", 0.1) + circle(9.0, "F.CrtYd", 0.05)
+   + circle(8.0, "F.Fab", 0.1) + circle(3.5, "F.Fab", 0.1) + circle(9.0, "F.CrtYd", 0.05)
    + "".join(pad(n, x, 7.5, 2.2, 1.3, "rect" if n == "1" else "circle") for n, x in (("1", -5), ("2", 0), ("3", 5)))
    + note("VERIFY pin row offset (7.5 mm) against your pot before layout", 14)),
 }
